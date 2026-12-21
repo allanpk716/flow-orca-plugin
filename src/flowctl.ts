@@ -11,20 +11,6 @@ function defaultFlowctlLocation(): string {
   return `${homedir()}/.claude/skills/flow/flowctl.mjs`
 }
 
-interface OkResponse {
-  ok: true
-  result?: unknown
-}
-
-interface ErrorResponse {
-  ok: false
-  error?: { message?: string; code?: string }
-}
-
-function isResponse(value: unknown): value is OkResponse | ErrorResponse {
-  return typeof value === 'object' && value !== null && 'ok' in value
-}
-
 /** Resolves flowctl.mjs, imports it, and extracts `statusModel`. */
 export async function loadStatusModel(
   flowctlPath: string | null
@@ -85,6 +71,8 @@ function runProcess(
       output.stderr += stderrDecoder.decode(chunk, { stream: true })
     })
     let finished = false
+    // Grandchildren (e.g. git-remote-https) can keep the pipes open after a kill, so never
+    // wait on "close" alone; this matches flowctl's one-second fallback.
     const timer =
       options.timeoutMs > 0
         ? setTimeout(() => {
@@ -104,6 +92,13 @@ function runProcess(
     child.on('error', (error) => {
       output.error = error
       finish()
+    })
+    child.on('exit', (code) => {
+      const fallback = setTimeout(() => {
+        if (output.code === null) output.code = code
+        finish()
+      }, 1_000) as unknown as { unref: () => void }
+      fallback.unref()
     })
     child.on('close', (code) => {
       output.code = code
@@ -139,30 +134,40 @@ async function capture(
   throw new Error(processDetail(run) || `${invocation} failed (exit ${run.code})`)
 }
 
+interface OrcaResponse {
+  ok?: boolean
+  result?: unknown
+  error?: { message?: string; code?: string }
+}
+
+function parseResponse(text: string): OrcaResponse | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === 'object' && value !== null ? (value as OrcaResponse) : null
+  } catch {
+    return null
+  }
+}
+
 async function callOrca(
   command: string,
   args: string[],
   options: { cwd: string; timeoutMs: number; env?: Record<string, string | undefined> }
 ): Promise<unknown> {
   const invocation = invocationOf(`orca ${command}`, args)
-  const stdout = await capture('orca', [command, ...args], {
+  const run = await runProcess('orca', [command, ...args], {
     env: options.env,
     cwd: options.cwd,
     timeoutMs: options.timeoutMs
   })
-  let response: unknown
-  try {
-    response = JSON.parse(stdout)
-  } catch {
-    response = null
-  }
-  if (isResponse(response)) {
-    if (response.ok === true) return (response as OkResponse).result
-    const error = response as ErrorResponse
-    if (error.error?.message !== undefined) throw new Error(error.error.message)
-  }
-  const detail = stdout.trim()
-  throw new Error(detail || `${invocation} failed`)
+  const response = parseResponse(run.stdout)
+  if (run.error !== null) throw new Error(`${invocation} failed: ${run.error.message}`)
+  if (response?.ok === true) return response.result
+  const error = new Error(
+    response?.error?.message || processDetail(run) || `${invocation} failed (exit ${run.code})`
+  ) as Error & { code?: string }
+  error.code = response?.error?.code
+  throw error
 }
 
 /**
