@@ -169,11 +169,19 @@ test('renders three unclaimed and waiting rows, then an “另有 N 个…” li
   assert.ok(view.find({ testId: 'copy-unclaimed-p-alpha-9' }))
   assert.ok(view.find({ text: '另有 2 个未接手' }))
   assert.ok(view.find({ text: '#33 支持 IPv6 出口 · 等 #31 合并' }))
-  assert.ok(view.find({ text: '#34 转发规则导入导出 · 等 #31、#32 合并' }))
+  assert.ok(view.find({ text: '#34 转发规则导入导出（待分诊） · 等 #31、#32 合并' }))
   assert.ok(view.find({ text: '#35 重放失败请求 · 等 #32 合并' }))
   assert.ok(view.find({ text: '另有 2 个等待中' }))
   assert.equal(view.find({ text: '另有 0 个未接手' }), null)
   assert.equal(view.find({ text: '另有 0 个等待中' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('marks waiting rows that still need triage', async () => {
+  const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
+  assert.ok(view.find({ text: '#34 转发规则导入导出（待分诊） · 等 #31、#32 合并' }))
+  assert.equal(view.find({ text: '#33 支持 IPv6 出口（待分诊） · 等 #31 合并' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -222,6 +230,21 @@ test('shows the mergeFirst hint and renders unclaimed rows without commands', as
   assert.ok(view.find({ text: '先 /flow merge 82、91 再开新 Flow' }))
   assert.ok(view.find({ text: '#83 清理 worktree' }))
   assert.equal(view.find({ testId: 'copy-unclaimed-p-alpha-83' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('hides the mergeFirst hint when there is no unclaimed group', async () => {
+  const snapshot = normalSnapshot()
+  const alpha = snapshot.projects[0]
+  if (alpha?.model == null) throw new Error('missing alpha model')
+  alpha.model.unclaimed.mergeFirst = [82]
+  alpha.model.unclaimed.items = []
+  alpha.model.unclaimed.more = 0
+
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  assert.equal(view.find({ text: '先 /flow merge 82 再开新 Flow' }), null)
+  assert.equal(view.find({ text: '另有 0 个未接手' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

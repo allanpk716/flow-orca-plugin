@@ -325,7 +325,8 @@ const MINOR_ROWS = 3
 
 function waitingRowText(item: WaitingItem): string {
   const waitingOn = item.waitingOn.map((number) => `#${number}`).join('、')
-  return `#${item.number} ${item.title} · 等 ${waitingOn} 合并`
+  const title = item.triage ? `${item.title}（待分诊）` : item.title
+  return `#${item.number} ${title} · 等 ${waitingOn} 合并`
 }
 
 function UnclaimedRow({ section, item }: { section: ProjectSection; item: UnclaimedItem }) {
@@ -358,7 +359,8 @@ function MinorRows({ section }: { section: ProjectSection }) {
   const waitingMore = model.waiting.items.length - waiting.length + model.waiting.more
   return (
     <Stack gap="xs">
-      {model.unclaimed.mergeFirst.length > 0 ? (
+      {model.unclaimed.mergeFirst.length > 0 &&
+      (model.unclaimed.items.length > 0 || model.unclaimed.error !== null) ? (
         <Callout tone="warning" icon="warning">
           {`先 /flow merge ${model.unclaimed.mergeFirst.join('、')} 再开新 Flow`}
         </Callout>

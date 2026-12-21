@@ -129,7 +129,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
         {
           number: 34,
           title: '转发规则导入导出',
-          triage: false,
+          triage: true,
           waitingOn: [31, 32]
         },
         {
