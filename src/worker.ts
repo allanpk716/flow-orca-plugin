@@ -318,7 +318,11 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         orca.panels.post('flow.changed', { snapshot: replayed })
         await updateStatusBar(replayed)
       }
-      await scheduler.start()
+      // Orca marks a worker errored when activation takes too long. The first GitHub
+      // round can be slow, so readiness must not depend on network latency.
+      void scheduler.start().catch((error) => {
+        orca.log(`flow initial refresh failed: ${errorMessage(error)}`)
+      })
     },
     async stop(): Promise<void> {
       closed = true

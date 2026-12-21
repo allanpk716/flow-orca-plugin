@@ -238,6 +238,8 @@ interface HarnessOptions {
   projects?: ProjectRow[]
   projectListResult?: () => { projects: ProjectRow[]; truncated: boolean }
   modelsByPath?: Map<string, () => StatusModel | Promise<StatusModel>>
+  /** False for tests that need to observe activation before the first refresh settles. */
+  waitForInitialRefresh?: boolean
 }
 
 interface DeferredModel {
@@ -330,6 +332,9 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
     }
   })
   const worker = await mountWorker(main, { host })
+  if (options.waitForInitialRefresh !== false) {
+    await until(() => postedSnapshots(worker).some((snapshot) => snapshot.refreshedAt === currentTime.value))
+  }
   return {
     worker,
     host,
@@ -341,6 +346,29 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
     maxStatusModelConcurrency
   }
 }
+
+test('worker activation does not wait for the first repository refresh', async () => {
+  const deferred = deferredModel()
+  const mounting = mountFlowWorker({
+    modelsByPath: new Map<string, () => StatusModel | Promise<StatusModel>>([
+      ['/repos/alpha-repo', () => deferred.promise],
+      ['/repos/beta-repo', emptyModel]
+    ]),
+    waitForInitialRefresh: false
+  })
+  const activationTimeout = new Promise<'timeout'>((resolve) => {
+    setTimeout(() => resolve('timeout'), 250)
+  })
+
+  try {
+    const result = await Promise.race([mounting, activationTimeout])
+    assert.notEqual(result, 'timeout')
+  } finally {
+    deferred.resolve(activeModel())
+    const harness = await mounting
+    await harness.worker.deactivate()
+  }
+})
 
 async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
