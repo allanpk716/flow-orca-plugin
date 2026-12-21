@@ -39,15 +39,29 @@ export function normalSnapshot(): FlowPanelSnapshot {
     ],
     actions: [
       {
+        flowId: 12,
+        tier: 2,
+        status: 'pr_closed',
+        text: '#12 PR 已关闭未合并 → /flow resume 12',
+        label: '#12 PR 已关闭未合并',
+        action: '/flow resume 12',
+        command: '/flow resume 12',
+        link: null,
+        index: 1,
+        progress: 'stage:pr 票 5/5',
+        active: false,
+        hint: null
+      },
+      {
         flowId: 8,
         tier: 3,
         status: 'pending_gate',
-        text: '#8 增加导出按钮 → 到 Coordinator 标签页回答',
+        text: '#8 增加导出按钮 → 到 Coordinator 标签页回答（/flow switch term_8）',
         label: '#8 增加导出按钮',
-        action: '到 Coordinator 标签页回答',
+        action: '到 Coordinator 标签页回答（/flow switch term_8）',
         command: '/flow switch term_8',
         link: 'https://github.com/allanpk716/alpha-repo/issues/8',
-        index: 1,
+        index: 2,
         progress: 'stage:design 票 0/0',
         active: true,
         hint: null
@@ -63,7 +77,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
           label: '#9 支持 IPv6 出口',
           action: '/flow #9',
           command: '/flow #9',
-          index: 0
+          index: 3
         },
         {
           number: 11,
@@ -73,7 +87,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
           label: '#11 重试构建失败（待分诊）',
           action: '/flow #11',
           command: '/flow #11',
-          index: 1
+          index: 4
         },
         {
           number: 10,
@@ -83,7 +97,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
           label: '#10 清理废弃接口',
           action: '/flow #10',
           command: '/flow #10',
-          index: 2
+          index: 5
         }
       ],
       more: 2,
@@ -135,7 +149,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
     path: '/repos/alpha-repo',
     mainWorkspaceId: 'ws-alpha-main',
     flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8' },
-    activeCount: 2,
+    activeCount: 3,
     error: null,
     model: alphaModel
   }
@@ -154,7 +168,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
     refreshing: false,
     error: null,
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
-    totals: { projects: 2, actions: 1, running: 3 },
+    totals: { projects: 2, actions: 2, running: 3 },
     projects: [alpha, proxy]
   }
 }
@@ -195,7 +209,7 @@ export function repoFailedSnapshot(): FlowPanelSnapshot {
   }
   return {
     ...base,
-    totals: { projects: 2, actions: 1, running: 2 },
+    totals: { projects: 2, actions: 2, running: 2 },
     projects: [base.projects[0] as ProjectSection, failed]
   }
 }

@@ -35,15 +35,19 @@ test('renders the summary bar, project sections, and Flow cards', async () => {
   })
   const view = await mount(panel, { host })
 
-  assert.ok(view.find({ text: '2 个项目 · 1 件待处理 · 3 个 Flow 运行中' }))
+  assert.ok(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }))
   assert.ok(view.find({ text: 'alpha-repo' }))
-  assert.ok(view.find({ text: '2 活跃' }))
+  assert.ok(view.find({ text: '3 活跃' }))
   assert.ok(view.find({ text: 'proxy-hub' }))
   assert.ok(view.find({ text: '1 活跃' }))
   assert.ok(view.find({ label: '#7 修复问候语输出' }))
   assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
   assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
-  assert.equal(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }), null)
+  assert.ok(view.find({ type: 'Callout', label: '#12 PR 已关闭未合并' }))
+  assert.equal(
+    view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答（/flow switch term_8）' }),
+    null
+  )
   const actionRows = view.findAll({
     type: 'Callout',
     label: '#8 增加导出按钮'
@@ -99,11 +103,27 @@ test('renders an action row without a body when flowctl gives only a label', asy
   await view.unmount()
 })
 
+test('renders each action command only once in the action row', async () => {
+  const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
+
+  // flowctl's resume action is the command itself, so it must not become body + command.
+  assert.ok(view.find({ type: 'Callout', label: '#12 PR 已关闭未合并' }))
+  assert.equal(view.findAll({ text: '/flow resume 12' }).length, 1)
+
+  // flowctl's pending_gate action ends with （command）; the body drops that suffix.
+  assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
+  assert.equal(view.find({ text: '到 Coordinator 标签页回答（/flow switch term_8）' }), null)
+  assert.equal(view.findAll({ text: '/flow switch term_8' }).length, 1)
+
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('renders filter chips and defaults to all Flow state', async () => {
   const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
   assert.ok(view.find({ role: 'button', text: '全部' }))
   assert.equal(view.find({ role: 'button', text: '全部 3' }), null)
-  assert.ok(view.find({ role: 'button', text: '待处理 1' }))
+  assert.ok(view.find({ role: 'button', text: '待处理 2' }))
   assert.ok(view.find({ role: 'button', text: '运行中 3' }))
   assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
   assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
@@ -115,9 +135,10 @@ test('renders filter chips and defaults to all Flow state', async () => {
 test('filters to action rows and hides sections without actions', async () => {
   const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
 
-  await view.press({ role: 'button', text: '待处理 1' })
+  await view.press({ role: 'button', text: '待处理 2' })
 
   assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
+  assert.ok(view.find({ type: 'Callout', label: '#12 PR 已关闭未合并' }))
   assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
   assert.equal(view.find({ label: '#7 修复问候语输出' }), null)
   assert.equal(view.find({ label: '#31 连接池偶发泄漏' }), null)
@@ -134,6 +155,7 @@ test('filters to running Flow cards and hides sections without running Flows', a
   assert.ok(view.find({ label: '#7 修复问候语输出' }))
   assert.ok(view.find({ label: '#31 连接池偶发泄漏' }))
   assert.equal(view.find({ type: 'Callout', label: '#8 增加导出按钮' }), null)
+  assert.equal(view.find({ type: 'Callout', label: '#12 PR 已关闭未合并' }), null)
   assert.equal(view.find({ text: '到 Coordinator 标签页回答' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -224,7 +246,7 @@ test('copies action commands and opens action links', async () => {
 
   assert.ok(view.find({ text: '/flow switch term_8' }))
   assert.equal(view.find({ role: 'button', text: '/flow switch term_8' }), null)
-  await view.press({ testId: 'copy-action-8-1' })
+  await view.press({ testId: 'copy-action-8-2' })
   assert.deepEqual(copied, [{ text: '/flow switch term_8' }])
   await view.press({ testId: 'copy-unclaimed-p-alpha-9' })
   assert.deepEqual(copied, [{ text: '/flow switch term_8' }, { text: '/flow #9' }])
@@ -240,7 +262,7 @@ test('copies action commands and opens action links', async () => {
 test('shows the empty state when no project is active', async () => {
   const view = await mount(panel, { host: snapshotHost(emptySnapshot()) })
   assert.ok(view.find({ text: '没有进行中的 Flow' }))
-  assert.equal(view.find({ text: '2 个项目 · 1 件待处理 · 3 个 Flow 运行中' }), null)
+  assert.equal(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -282,7 +304,7 @@ test('refreshes through the refresh button', async () => {
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: '2 个项目 · 1 件待处理 · 3 个 Flow 运行中' }))
+  assert.ok(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }))
 
   await view.press({ role: 'button', text: '刷新' })
   assert.deepEqual(refreshed, ['flow.refresh'])

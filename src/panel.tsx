@@ -206,6 +206,24 @@ function actionTierTone(tier: number): 'danger' | 'warning' | 'neutral' {
   return 'neutral'
 }
 
+/**
+ * flowctl's action text: the command alone (`/flow resume N`) or a prompt ending with
+ * `（command）`. The command already renders beside the copy button, so drop it here.
+ */
+function actionBodyText(action: StatusAction): string | null {
+  const text = action.action
+  const command = action.command
+  if (text === null) return null
+  if (command === null) return text
+  if (text === command) return null
+  const withCommand = `（${command}）`
+  if (text.endsWith(withCommand)) {
+    const prompt = text.slice(0, -withCommand.length)
+    return prompt === '' ? null : prompt
+  }
+  return text
+}
+
 async function copyCommand(text: string): Promise<void> {
   await plugin.request('flow.copy', { text })
 }
@@ -264,12 +282,13 @@ function ActionRow({ action }: { action: StatusAction }) {
   const command = action.command
   const link = action.link
   const tone = actionTierTone(action.tier)
+  const body = actionBodyText(action)
   return (
     <Callout tone={tone} title={action.label}>
       <Stack gap="xs">
-        {action.action !== null ? (
+        {body !== null ? (
           <Text tone={tone} size="sm">
-            {action.action}
+            {body}
           </Text>
         ) : null}
         <Row justify="end" align="center" gap="xs" wrap>
