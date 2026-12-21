@@ -41,7 +41,9 @@ export async function loadStatusModel(
   if (info === null || !info.isFile()) {
     throw new Error(`${resolved} 不是文件`)
   }
-  const module = (await import(pathToFileURL(resolved).href)) as {
+  // The mtime query busts the ESM cache, so an updated flowctl is used without restarting Orca.
+  const moduleUrl = `${pathToFileURL(resolved).href}?mtime=${info.mtimeMs}`
+  const module = (await import(moduleUrl)) as {
     statusModel?: unknown
   }
   if (typeof module.statusModel !== 'function') {
@@ -74,12 +76,13 @@ function runProcess(
       stdio: ['pipe', 'pipe', 'pipe']
     })
     const output: CaptureRun = { stdout: '', stderr: '', code: null, error: null }
-    const decoder = new TextDecoder()
+    const stdoutDecoder = new TextDecoder()
+    const stderrDecoder = new TextDecoder()
     child.stdout.on('data', (chunk) => {
-      output.stdout += decoder.decode(chunk)
+      output.stdout += stdoutDecoder.decode(chunk, { stream: true })
     })
     child.stderr.on('data', (chunk) => {
-      output.stderr += decoder.decode(chunk)
+      output.stderr += stderrDecoder.decode(chunk, { stream: true })
     })
     let finished = false
     const timer =
@@ -93,6 +96,8 @@ function runProcess(
     const finish = () => {
       if (finished) return
       finished = true
+      output.stdout += stdoutDecoder.decode()
+      output.stderr += stderrDecoder.decode()
       if (timer !== null) clearTimeout(timer)
       resolve(output)
     }

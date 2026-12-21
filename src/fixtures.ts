@@ -59,19 +59,19 @@ export function normalSnapshot(): FlowPanelSnapshot {
           number: 9,
           title: '支持 IPv6 出口',
           triage: false,
-          text: '#9 支持 IPv6 出口 · 未接手',
+          text: '#9 支持 IPv6 出口 → /flow #9',
           label: '#9 支持 IPv6 出口',
-          action: '未接手',
+          action: '/flow #9',
           command: '/flow #9',
           index: 0
         },
         {
           number: 11,
           title: '重试构建失败',
-          triage: false,
-          text: '#11 重试构建失败 · 未接手',
-          label: '#11 重试构建失败',
-          action: '未接手',
+          triage: true,
+          text: '#11 重试构建失败（待分诊） → /flow #11',
+          label: '#11 重试构建失败（待分诊）',
+          action: '/flow #11',
           command: '/flow #11',
           index: 1
         },
@@ -79,9 +79,9 @@ export function normalSnapshot(): FlowPanelSnapshot {
           number: 10,
           title: '清理废弃接口',
           triage: false,
-          text: '#10 清理废弃接口 · 未接手',
+          text: '#10 清理废弃接口 → /flow #10',
           label: '#10 清理废弃接口',
-          action: '未接手',
+          action: '/flow #10',
           command: '/flow #10',
           index: 2
         }

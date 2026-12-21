@@ -92,8 +92,8 @@ function summaryText(current: FlowPanelSnapshot): string {
   return `${projects} 个项目 · ${actions} 件待处理 · ${running} 个 Flow 运行中`
 }
 
-function filterCount(current: FlowPanelSnapshot, key: SnapshotFilter): number {
-  return current.totals[key === 'all' ? 'running' : key]
+function filterCount(current: FlowPanelSnapshot, key: SnapshotFilter): number | null {
+  return key === 'all' ? null : current.totals[key]
 }
 
 function ticketProgress(flow: RunningFlow): string | null {
@@ -150,17 +150,20 @@ function SummaryBar({ current }: { current: FlowPanelSnapshot }) {
           </Row>
         </Row>
         <Row gap="xs" align="center">
-          {FILTERS.map((candidate) => (
-            <Button
-              key={`flow-filter-${candidate.key}`}
-              size="sm"
-              variant={candidate.key === activeFilter ? 'solid' : 'ghost'}
-              tone={candidate.key === 'actions' ? 'warning' : 'accent'}
-              onPress={() => set(filter, candidate.key)}
-            >
-              {`${candidate.label} ${filterCount(current, candidate.key)}`}
-            </Button>
-          ))}
+          {FILTERS.map((candidate) => {
+            const count = filterCount(current, candidate.key)
+            return (
+              <Button
+                key={`flow-filter-${candidate.key}`}
+                size="sm"
+                variant={candidate.key === activeFilter ? 'solid' : 'ghost'}
+                tone={candidate.key === 'actions' ? 'warning' : 'accent'}
+                onPress={() => set(filter, candidate.key)}
+              >
+                {count === null ? candidate.label : `${candidate.label} ${count}`}
+              </Button>
+            )
+          })}
         </Row>
       </Stack>
     </Card>
@@ -260,21 +263,27 @@ function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlo
 function ActionRow({ action }: { action: StatusAction }) {
   const command = action.command
   const link = action.link
+  const tone = actionTierTone(action.tier)
   return (
-    <Callout tone={actionTierTone(action.tier)} title={action.text}>
+    <Callout tone={tone} title={action.label}>
       <Stack gap="xs">
-        <Text tone={actionTierTone(action.tier)} size="sm">
-          {action.text}
-        </Text>
-        <Row justify="end" align="center" gap="xs">
+        {action.action !== null ? (
+          <Text tone={tone} size="sm">
+            {action.action}
+          </Text>
+        ) : null}
+        <Row justify="end" align="center" gap="xs" wrap>
+          {command !== null ? (
+            <Text size="sm">{command}</Text>
+          ) : null}
           {command !== null ? (
             <Button
-              key={`copy-${action.flowId}-${action.index ?? 0}`}
+              key={`copy-action-${action.flowId}-${action.index ?? 0}`}
               size="sm"
               variant="ghost"
               onPress={() => void copyCommand(command)}
             >
-              {command}
+              复制
             </Button>
           ) : null}
           {link !== null ? (
@@ -295,13 +304,30 @@ function ActionRow({ action }: { action: StatusAction }) {
 
 const MINOR_ROWS = 3
 
-function unclaimedRowText(item: UnclaimedItem): string {
-  return `#${item.number} ${item.title} · 未接手`
-}
-
 function waitingRowText(item: WaitingItem): string {
   const waitingOn = item.waitingOn.map((number) => `#${number}`).join('、')
   return `#${item.number} ${item.title} · 等 ${waitingOn} 合并`
+}
+
+function UnclaimedRow({ section, item }: { section: ProjectSection; item: UnclaimedItem }) {
+  const command = item.command
+  return (
+    <Row gap="xs" align="center" wrap>
+      <Text muted size="xs">
+        {item.text}
+      </Text>
+      {command !== null ? (
+        <Button
+          key={`copy-unclaimed-${section.projectId}-${item.number}`}
+          size="xs"
+          variant="ghost"
+          onPress={() => void copyCommand(command)}
+        >
+          复制
+        </Button>
+      ) : null}
+    </Row>
+  )
 }
 
 function MinorRows({ section }: { section: ProjectSection }) {
@@ -318,14 +344,26 @@ function MinorRows({ section }: { section: ProjectSection }) {
           {`先 /flow merge ${model.unclaimed.mergeFirst.join('、')} 再开新 Flow`}
         </Callout>
       ) : null}
-      {unclaimed.map((item) => (
-        <Text key={`unclaimed-${section.projectId}-${item.number}`} muted size="xs">
-          {unclaimedRowText(item)}
+      {model.unclaimed.error !== null ? (
+        <Text key={`unclaimed-error-${section.projectId}`} muted size="xs">
+          {`未接手查询失败：${model.unclaimed.error}`}
         </Text>
+      ) : null}
+      {unclaimed.map((item) => (
+        <UnclaimedRow
+          key={`unclaimed-${section.projectId}-${item.number}`}
+          section={section}
+          item={item}
+        />
       ))}
       {unclaimedMore > 0 ? (
         <Text key={`unclaimed-more-${section.projectId}`} muted size="xs">
           {`另有 ${unclaimedMore} 个未接手`}
+        </Text>
+      ) : null}
+      {model.waiting.error !== null ? (
+        <Text key={`waiting-error-${section.projectId}`} muted size="xs">
+          {`等待中查询失败：${model.waiting.error}`}
         </Text>
       ) : null}
       {waiting.map((item) => (

@@ -27,14 +27,31 @@ declare module 'node:child_process' {
 }
 
 declare module 'node:fs/promises' {
-  export function stat(path: string): Promise<{ isFile(): boolean }>
+  export function stat(path: string): Promise<{ isFile(): boolean; mtimeMs: number }>
   export function realpath(path: string): Promise<string>
+  export function mkdtemp(prefix: string): Promise<string>
+  export function writeFile(
+    path: string,
+    data: string,
+    options?: { mode?: number }
+  ): Promise<void>
+  export function utimes(path: string, atime: Date, mtime: Date): Promise<void>
 }
 
 declare module 'node:os' {
   export function homedir(): string
+  export function tmpdir(): string
+}
+
+declare module 'node:path' {
+  export function join(...parts: string[]): string
 }
 
 declare module 'node:url' {
   export function pathToFileURL(path: string): { href: string }
+}
+
+declare const process: {
+  execPath: string
+  env: Record<string, string | undefined>
 }

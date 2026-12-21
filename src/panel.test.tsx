@@ -41,10 +41,12 @@ test('renders the summary bar, project sections, and Flow cards', async () => {
   assert.ok(view.find({ text: 'proxy-hub' }))
   assert.ok(view.find({ text: '1 活跃' }))
   assert.ok(view.find({ label: '#7 修复问候语输出' }))
-  assert.ok(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }))
+  assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
+  assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
+  assert.equal(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }), null)
   const actionRows = view.findAll({
     type: 'Callout',
-    label: '#8 增加导出按钮 → 到 Coordinator 标签页回答'
+    label: '#8 增加导出按钮'
   })
   assert.deepEqual(
     actionRows.map((row) => row.props.tone),
@@ -79,12 +81,32 @@ test('renders the summary bar, project sections, and Flow cards', async () => {
   await view.unmount()
 })
 
+test('renders an action row without a body when flowctl gives only a label', async () => {
+  const snapshot = normalSnapshot()
+  const alpha = snapshot.projects[0]
+  if (alpha?.model == null) throw new Error('missing alpha model')
+  const action = alpha.model.actions[0]
+  if (action === undefined) throw new Error('missing action')
+  action.text = '刷新失败：gh 请求超时'
+  action.label = '刷新失败：gh 请求超时'
+  action.action = null
+  action.command = null
+
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  assert.ok(view.find({ type: 'Callout', label: '刷新失败：gh 请求超时' }))
+  assert.equal(view.find({ type: 'Text', text: '刷新失败：gh 请求超时' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('renders filter chips and defaults to all Flow state', async () => {
   const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
-  assert.ok(view.find({ role: 'button', text: '全部 3' }))
+  assert.ok(view.find({ role: 'button', text: '全部' }))
+  assert.equal(view.find({ role: 'button', text: '全部 3' }), null)
   assert.ok(view.find({ role: 'button', text: '待处理 1' }))
   assert.ok(view.find({ role: 'button', text: '运行中 3' }))
-  assert.ok(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }))
+  assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
+  assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
   assert.ok(view.find({ label: '#31 连接池偶发泄漏' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -95,7 +117,8 @@ test('filters to action rows and hides sections without actions', async () => {
 
   await view.press({ role: 'button', text: '待处理 1' })
 
-  assert.ok(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }))
+  assert.ok(view.find({ type: 'Callout', label: '#8 增加导出按钮' }))
+  assert.ok(view.find({ text: '到 Coordinator 标签页回答' }))
   assert.equal(view.find({ label: '#7 修复问候语输出' }), null)
   assert.equal(view.find({ label: '#31 连接池偶发泄漏' }), null)
   assert.equal(view.find({ text: 'proxy-hub' }), null)
@@ -110,16 +133,18 @@ test('filters to running Flow cards and hides sections without running Flows', a
 
   assert.ok(view.find({ label: '#7 修复问候语输出' }))
   assert.ok(view.find({ label: '#31 连接池偶发泄漏' }))
-  assert.equal(view.find({ text: '#8 增加导出按钮 → 到 Coordinator 标签页回答' }), null)
+  assert.equal(view.find({ type: 'Callout', label: '#8 增加导出按钮' }), null)
+  assert.equal(view.find({ text: '到 Coordinator 标签页回答' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
 test('renders three unclaimed and waiting rows, then an “另有 N 个…” line', async () => {
   const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
-  assert.ok(view.find({ text: '#9 支持 IPv6 出口 · 未接手' }))
-  assert.ok(view.find({ text: '#11 重试构建失败 · 未接手' }))
-  assert.ok(view.find({ text: '#10 清理废弃接口 · 未接手' }))
+  assert.ok(view.find({ text: '#9 支持 IPv6 出口 → /flow #9' }))
+  assert.ok(view.find({ text: '#11 重试构建失败（待分诊） → /flow #11' }))
+  assert.ok(view.find({ text: '#10 清理废弃接口 → /flow #10' }))
+  assert.ok(view.find({ testId: 'copy-unclaimed-p-alpha-9' }))
   assert.ok(view.find({ text: '另有 2 个未接手' }))
   assert.ok(view.find({ text: '#33 支持 IPv6 出口 · 等 #31 合并' }))
   assert.ok(view.find({ text: '#34 转发规则导入导出 · 等 #31、#32 合并' }))
@@ -127,6 +152,28 @@ test('renders three unclaimed and waiting rows, then an “另有 N 个…” li
   assert.ok(view.find({ text: '另有 2 个等待中' }))
   assert.equal(view.find({ text: '另有 0 个未接手' }), null)
   assert.equal(view.find({ text: '另有 0 个等待中' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows unclaimed and waiting query failures from statusModel', async () => {
+  const snapshot = normalSnapshot()
+  const alpha = snapshot.projects[0]
+  if (alpha?.model == null) throw new Error('missing alpha model')
+  alpha.model.unclaimed.error = 'gh 请求超时'
+  alpha.model.unclaimed.items = []
+  alpha.model.unclaimed.more = 0
+  const proxy = snapshot.projects[1]
+  if (proxy?.model == null) throw new Error('missing proxy model')
+  proxy.model.waiting.error = '依赖状态查询失败'
+  proxy.model.waiting.items = []
+  proxy.model.waiting.more = 0
+
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  assert.ok(view.find({ text: '未接手查询失败：gh 请求超时' }))
+  assert.ok(view.find({ text: '等待中查询失败：依赖状态查询失败' }))
+  assert.equal(view.find({ text: '另有 2 个未接手' }), null)
+  assert.equal(view.find({ text: '另有 2 个等待中' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -141,18 +188,18 @@ test('shows the mergeFirst hint and renders unclaimed rows without commands', as
       number: 83,
       title: '清理 worktree',
       triage: false,
-      text: '#83 清理 worktree · 未接手',
+      text: '#83 清理 worktree',
       label: '#83 清理 worktree',
-      action: '未接手',
-      command: '/flow #83',
-      index: 0
+      action: null,
+      command: null,
+      index: null
     }
   ]
 
   const view = await mount(panel, { host: snapshotHost(snapshot) })
   assert.ok(view.find({ text: '先 /flow merge 82、91 再开新 Flow' }))
-  assert.ok(view.find({ text: '#83 清理 worktree · 未接手' }))
-  assert.equal(view.find({ role: 'button', text: '/flow #83' }), null)
+  assert.ok(view.find({ text: '#83 清理 worktree' }))
+  assert.equal(view.find({ testId: 'copy-unclaimed-p-alpha-83' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -175,8 +222,12 @@ test('copies action commands and opens action links', async () => {
   })
   const view = await mount(panel, { host })
 
-  await view.press({ role: 'button', text: '/flow switch term_8' })
+  assert.ok(view.find({ text: '/flow switch term_8' }))
+  assert.equal(view.find({ role: 'button', text: '/flow switch term_8' }), null)
+  await view.press({ testId: 'copy-action-8-1' })
   assert.deepEqual(copied, [{ text: '/flow switch term_8' }])
+  await view.press({ testId: 'copy-unclaimed-p-alpha-9' })
+  assert.deepEqual(copied, [{ text: '/flow switch term_8' }, { text: '/flow #9' }])
   await view.press({ role: 'button', text: '打开链接 ↗' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [
     { url: 'https://github.com/allanpk716/alpha-repo/issues/8' }
