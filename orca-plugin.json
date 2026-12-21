@@ -1,0 +1,57 @@
+{
+  "manifestVersion": 2,
+  "id": "flow",
+  "name": "Flow 进度",
+  "version": "0.1.0",
+  "description": "在一个侧边栏面板里只读查看多个仓库的 orca-workflow Flow 进度。",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "flow",
+        "title": "Flow 进度",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "summary",
+        "icon": "activity",
+        "text": "Flow 空闲",
+        "tone": "neutral",
+        "command": "openPanel"
+      }
+    ],
+    "commands": [
+      {
+        "id": "openPanel",
+        "title": "Flow 进度：打开面板",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "settings": [
+      {
+        "key": "flowctlPath",
+        "title": "flowctl.mjs 路径",
+        "description": "orca-workflow 的 flowctl.mjs 位置；留空时自动解析 ~/.claude/skills/flow/flowctl.mjs。",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ]
+}
