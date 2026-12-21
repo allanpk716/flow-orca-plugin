@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>方案 C · 行动优先</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161a22; --card2: #1b2029; --border: #262c38;
+    --text: #e6e9ef; --sub: #9aa3b2; --dim: #6b7280;
+    --cyan: #22d3ee; --green: #34d399; --red: #f87171; --yellow: #fbbf24; --purple: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.5; min-height: 100vh;
+  }
+  .panel { max-width: 420px; margin: 0 auto; padding: 14px 14px 90px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
+  h1 { font-size: 17px; font-weight: 700; }
+  .refresh { font-size: 11px; color: var(--dim); }
+
+  .grouplabel {
+    display: flex; align-items: center; gap: 7px; margin: 16px 2px 8px;
+    font-size: 12px; font-weight: 650; color: var(--sub); letter-spacing: .5px;
+  }
+  .grouplabel .gc {
+    font-family: var(--mono); font-size: 10.5px; background: var(--card2);
+    padding: 0 7px; border-radius: 9px; color: var(--text);
+  }
+  .grouplabel.need { color: var(--yellow); }
+  .grouplabel.need .gc { background: #2d2410; color: var(--yellow); }
+
+  .action {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px 10px 14px; margin-bottom: 8px; position: relative;
+  }
+  .action::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px;
+  }
+  .action.red::before { background: var(--red); }
+  .action.yellow::before { background: var(--yellow); }
+  .action.grey::before { background: #4b5563; }
+  .a-top { display: flex; align-items: center; gap: 7px; }
+  .proj { font-size: 10px; color: #8b93a5; background: #1c212b; padding: 1px 7px; border-radius: 4px; flex-shrink: 0; }
+  .fid { font-family: var(--mono); font-size: 11.5px; color: var(--cyan); }
+  .a-title { font-size: 13px; font-weight: 600; flex: 1; }
+  .action.red .a-title { color: #fca5a5; }
+  .action.yellow .a-title { color: #fde68a; }
+  .action.grey .a-title { color: var(--sub); font-weight: 500; }
+  .a-sub { font-size: 11.5px; color: var(--sub); margin-top: 3px; }
+  .a-actions { display: flex; gap: 8px; margin-top: 7px; }
+  .a-cmd {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--cyan);
+    background: rgba(34,211,238,.08); border: 1px solid rgba(34,211,238,.2);
+    padding: 3px 9px; border-radius: 6px; cursor: pointer;
+  }
+  .a-cmd:active { background: rgba(34,211,238,.18); }
+  .a-link { font-size: 11.5px; color: var(--sub); cursor: pointer; padding: 3px 4px; align-self: center; }
+  .a-link:active { color: var(--text); }
+
+  .runrow {
+    display: flex; align-items: center; gap: 9px; background: var(--card);
+    border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+    margin-bottom: 8px; cursor: pointer;
+  }
+  .runrow:active { border-color: #3b4354; }
+  .rmain { flex: 1; min-width: 0; }
+  .rl1 { display: flex; align-items: center; gap: 6px; }
+  .rt { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { font-size: 9.5px; padding: 0 5px; border-radius: 3px; flex-shrink: 0; }
+  .kind.feature { color: #7cc7ff; background: #16283a; }
+  .kind.fix { color: #fbbf24; background: #2d2410; }
+  .rl2 { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--sub); margin-top: 2px; }
+
+  .stages { display: flex; gap: 2px; }
+  .s { width: 14px; height: 4px; border-radius: 2px; background: #333b49; }
+  .s.d { background: var(--green); }
+  .s.c { background: var(--cyan); box-shadow: 0 0 5px rgba(34,211,238,.5); }
+
+  .coord { display: flex; align-items: center; gap: 4px; font-size: 10.5px; flex-shrink: 0; }
+  .coord .cd { width: 6px; height: 6px; border-radius: 50%; }
+  .coord.online { color: var(--green); } .coord.online .cd { background: var(--green); }
+  .coord.design { color: var(--purple); } .coord.design .cd { background: var(--purple); }
+
+  .fold {
+    background: transparent; border: 1px dashed var(--border); border-radius: 9px;
+    padding: 9px 12px; font-size: 12.5px; color: var(--dim); cursor: pointer;
+    display: flex; align-items: center; gap: 8px; margin-top: 4px;
+  }
+  .fold:active { color: var(--sub); }
+  .fold .arrow { transition: transform .2s; font-size: 10px; }
+  .fold.open .arrow { transform: rotate(90deg); }
+  .fold-body { display: none; }
+  .fold-body.open { display: block; }
+  .minor { padding: 8px 12px; font-size: 12.5px; color: var(--dim); }
+  .minor + .minor { border-top: 1px dashed var(--border); }
+  .minor .mid { font-family: var(--mono); font-size: 11px; margin: 0 5px 0 0; }
+  .minor .tag { font-size: 10px; color: #8b93a5; background: #1c212b; padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
+  .minor .cmd { font-family: var(--mono); font-size: 11px; color: var(--cyan); float: right; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%) translateY(20px);
+    background: #232b3a; color: var(--text); font-size: 12.5px; padding: 8px 16px;
+    border-radius: 20px; border: 1px solid #37415a; opacity: 0; pointer-events: none;
+    transition: all .25s; white-space: nowrap; z-index: 99; font-family: var(--mono);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header><h1>Flow 进度</h1><span class="refresh">30 秒前刷新 · 3 项目</span></header>
+
+  <div class="grouplabel need">需要你处理 <span class="gc">4</span></div>
+
+  <div class="action red">
+    <div class="a-top"><span class="proj">orca-workflow</span><span class="fid">#79</span><span class="a-title">PR 与 main 有冲突</span></div>
+    <div class="a-sub">WSL2 安装文档补全 · 需 rebase 后继续</div>
+    <div class="a-actions">
+      <span class="a-cmd" onclick="toast('已复制 /flow resume 79')">⌘ /flow resume 79</span>
+      <span class="a-link" onclick="toast('在浏览器打开 PR #79 ↗')">打开 PR ↗</span>
+    </div>
+  </div>
+
+  <div class="action red">
+    <div class="a-top"><span class="proj">proxy-hub</span><span class="fid">#27</span><span class="a-title">状态查询失败</span></div>
+    <div class="a-sub">gh 请求超时 · Coordinator 已中断</div>
+    <div class="a-actions"><span class="a-cmd" onclick="toast('已复制 /flow')">⌘ /flow（重查）</span></div>
+  </div>
+
+  <div class="action yellow">
+    <div class="a-top"><span class="proj">orca-workflow</span><span class="fid">#84</span><span class="a-title">设计讨论 · 等你回答 Gate 提问</span></div>
+    <div class="a-sub">Flow 进度 Orca 面板 · 设计阶段 8 分钟</div>
+    <div class="a-actions"><span class="a-cmd" onclick="toast('已复制 /flow switch <handle>')">⌘ /flow switch &lt;handle&gt;</span></div>
+  </div>
+
+  <div class="action grey">
+    <div class="a-top"><span class="proj">orca-workflow</span><span class="fid">#82</span><span class="a-title">已合并 · 待清理 worktree</span></div>
+    <div class="a-actions"><span class="a-cmd" onclick="toast('已复制 /flow merge 82')">⌘ /flow merge 82</span></div>
+  </div>
+
+  <div class="grouplabel">运行中 <span class="gc">3</span></div>
+
+  <div class="runrow" onclick="toast('→ 已跳转 orca-workflow')">
+    <div class="rmain">
+      <div class="rl1"><span class="fid">#84</span><span class="rt">Flow 进度 Orca 面板</span><span class="kind feature">feature</span></div>
+      <div class="rl2"><span>设计 · 8 分钟</span></div>
+    </div>
+    <div class="stages"><span class="s c"></span><span class="s"></span><span class="s"></span><span class="s"></span></div>
+    <span class="coord design"><span class="cd"></span>讨论中</span>
+  </div>
+
+  <div class="runrow" onclick="toast('→ 已跳转 proxy-hub')">
+    <div class="rmain">
+      <div class="rl1"><span class="fid">#31</span><span class="rt">连接池偶发泄漏</span><span class="kind fix">fix</span></div>
+      <div class="rl2"><span>诊断 · 12 分钟</span></div>
+    </div>
+    <div class="stages"><span class="s c"></span><span class="s"></span><span class="s"></span><span class="s"></span></div>
+    <span class="coord online"><span class="cd"></span>在线</span>
+  </div>
+
+  <div class="runrow" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+    <div class="rmain">
+      <div class="rl1"><span class="fid">#28</span><span class="rt">批量端口转发</span><span class="kind feature">feature</span></div>
+      <div class="rl2"><span>实现 · 1 小时 24 分 · 票 3/5</span></div>
+    </div>
+    <div class="stages"><span class="s d"></span><span class="s c"></span><span class="s"></span><span class="s"></span></div>
+    <span class="coord online"><span class="cd"></span>在线</span>
+  </div>
+
+  <div class="fold" onclick="toggleFold(this)">
+    <span class="arrow">▶</span>未接手 1 · 等待中 1
+  </div>
+  <div class="fold-body">
+    <div class="minor" onclick="toast('已复制 /flow #33')">
+      <span class="tag">未接手</span><span class="mid">#33</span>支持 IPv6 出口<span class="cmd">/flow #33</span>
+    </div>
+    <div class="minor" onclick="toast('#30 等 #28 合并后自动可接')">
+      <span class="tag">等待中</span><span class="mid">#30</span>转发规则导入导出<span class="cmd">等 #28</span>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+  let tt;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600);
+  }
+  function toggleFold(el) {
+    el.classList.toggle('open');
+    el.nextElementSibling.classList.toggle('open');
+  }
+</script>
+</body>
+</html>

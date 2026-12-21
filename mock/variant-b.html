@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>方案 B · 项目卡片总览</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161a22; --border: #262c38;
+    --text: #e6e9ef; --sub: #9aa3b2; --dim: #6b7280;
+    --cyan: #22d3ee; --green: #34d399; --red: #f87171; --yellow: #fbbf24; --purple: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.5; min-height: 100vh;
+  }
+  .panel { max-width: 420px; margin: 0 auto; padding: 14px 14px 90px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
+  h1 { font-size: 17px; font-weight: 700; }
+  .refresh { font-size: 11px; color: var(--dim); }
+  .summary { font-size: 12px; color: var(--sub); margin-bottom: 12px; }
+  .summary b { color: var(--text); }
+  .summary .need { color: var(--yellow); font-weight: 600; }
+
+  /* 顶部项目状态点阵 */
+  .dots-row { display: flex; gap: 6px; margin-bottom: 14px; }
+  .projdot {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 7px 2px 6px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 9px; cursor: pointer;
+  }
+  .projdot:active { border-color: #3b4354; }
+  .projdot .pn { font-size: 10px; color: var(--sub); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .projdot .states { display: flex; gap: 3px; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; }
+  .sdot.ok { background: var(--green); }
+  .sdot.talk { background: var(--purple); }
+  .sdot.warn { background: var(--yellow); }
+  .sdot.err { background: var(--red); }
+  .projdot .cnt { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+
+  .pcard {
+    background: var(--card); border: 1px solid var(--border); border-radius: 11px;
+    margin-bottom: 12px; overflow: hidden;
+  }
+  .phead {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    background: var(--card2); border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .phead:active { background: #202633; }
+  .pname { font-weight: 650; font-size: 13.5px; }
+  .pactive { font-size: 11px; color: var(--dim); font-family: var(--mono); }
+  .pjump { margin-left: auto; color: var(--dim); font-size: 13px; }
+
+  .frow {
+    display: flex; align-items: center; gap: 9px; padding: 9px 13px;
+    cursor: pointer; border-bottom: 1px solid rgba(38,44,56,.5);
+  }
+  .frow:active { background: #1a1f2a; }
+  .frow:last-child { border-bottom: none; }
+  .fmain { flex: 1; min-width: 0; }
+  .fl1 { display: flex; align-items: center; gap: 6px; }
+  .fid { font-family: var(--mono); font-size: 11px; color: var(--cyan); }
+  .ftitle { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { font-size: 9.5px; padding: 0 5px; border-radius: 3px; flex-shrink: 0; }
+  .kind.feature { color: #7cc7ff; background: #16283a; }
+  .kind.fix { color: #fbbf24; background: #2d2410; }
+  .fl2 { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--sub); margin-top: 2px; }
+
+  /* 迷你四点阶段 */
+  .mini4 { display: flex; align-items: center; gap: 3px; }
+  .m4 { width: 6px; height: 6px; border-radius: 50%; background: #333b49; }
+  .m4.d { background: var(--green); }
+  .m4.c { background: var(--cyan); box-shadow: 0 0 5px rgba(34,211,238,.5); }
+  .m4l { width: 4px; height: 1.5px; background: #333b49; }
+
+  .bar { display: flex; align-items: center; gap: 2px; }
+  .b { width: 6px; height: 6px; border-radius: 1.5px; }
+  .b.f { background: var(--green); }
+  .b.e { border: 1px solid #3a4252; }
+  .bn { font-family: var(--mono); font-size: 10px; color: var(--sub); margin-left: 3px; }
+
+  .cd { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .cd.online { background: var(--green); }
+  .cd.interrupted { background: var(--red); }
+  .cd.design { background: var(--purple); }
+
+  .pfoot {
+    display: flex; align-items: center; gap: 8px; padding: 8px 13px; font-size: 12px;
+    background: var(--card2); border-top: 1px solid var(--border); cursor: pointer;
+  }
+  .pfoot:active { background: #202633; }
+  .fdot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .fdot.red { background: var(--red); } .fdot.yellow { background: var(--yellow); } .fdot.grey { background: #4b5563; }
+  .ftxt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ftxt.red { color: #fca5a5; } .ftxt.yellow { color: #fde68a; } .ftxt.grey { color: var(--sub); }
+  .fmore { font-size: 10.5px; color: var(--dim); }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%) translateY(20px);
+    background: #232b3a; color: var(--text); font-size: 12.5px; padding: 8px 16px;
+    border-radius: 20px; border: 1px solid #37415a; opacity: 0; pointer-events: none;
+    transition: all .25s; white-space: nowrap; z-index: 99; font-family: var(--mono);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header><h1>Flow 进度</h1><span class="refresh">30 秒前刷新</span></header>
+  <div class="summary"><b>3 个项目</b> · <span class="need">4 件待处理</span> · 3 个 Flow 运行中</div>
+
+  <div class="dots-row">
+    <div class="projdot" onclick="toast('→ 已跳转 orca-workflow')">
+      <span class="pn">orca-workflow</span>
+      <span class="states"><span class="sdot talk"></span><span class="sdot warn"></span><span class="sdot err"></span></span>
+      <span class="cnt">2 活跃</span>
+    </div>
+    <div class="projdot" onclick="toast('→ 已跳转 proxy-hub')">
+      <span class="pn">proxy-hub</span>
+      <span class="states"><span class="sdot ok"></span><span class="sdot err"></span></span>
+      <span class="cnt">2 活跃</span>
+    </div>
+    <div class="projdot" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+      <span class="pn">ssh-manager-mcp</span>
+      <span class="states"><span class="sdot ok"></span></span>
+      <span class="cnt">2 活跃</span>
+    </div>
+  </div>
+
+  <div class="pcard">
+    <div class="phead" onclick="toast('→ 已跳转 orca-workflow')">
+      <span class="pname">orca-workflow</span><span class="pactive">2 活跃</span><span class="pjump">↗</span>
+    </div>
+    <div class="frow" onclick="toast('→ 已跳转 orca-workflow')">
+      <div class="fmain">
+        <div class="fl1"><span class="fid">#84</span><span class="ftitle">Flow 进度 Orca 面板</span><span class="kind feature">feature</span></div>
+        <div class="fl2"><span>设计 · 8 分钟</span><span>·</span><span>讨论中</span></div>
+      </div>
+      <div class="mini4"><span class="m4 c"></span><span class="m4l"></span><span class="m4"></span><span class="m4l"></span><span class="m4"></span><span class="m4l"></span><span class="m4"></span></div>
+      <span class="cd design"></span>
+    </div>
+    <div class="pfoot" onclick="toast('orca-workflow 待处理 3 件：#79 PR 冲突 · #84 等回答 · #82 待清理')">
+      <span class="fdot red"></span><span class="ftxt red">#79 PR 冲突 · #84 等你回答 · #82 待清理</span><span class="fmore">3 件</span>
+    </div>
+  </div>
+
+  <div class="pcard">
+    <div class="phead" onclick="toast('→ 已跳转 proxy-hub')">
+      <span class="pname">proxy-hub</span><span class="pactive">2 活跃</span><span class="pjump">↗</span>
+    </div>
+    <div class="frow" onclick="toast('→ 已跳转 proxy-hub')">
+      <div class="fmain">
+        <div class="fl1"><span class="fid">#31</span><span class="ftitle">连接池偶发泄漏</span><span class="kind fix">fix</span></div>
+        <div class="fl2"><span>诊断 · 12 分钟</span><span>·</span><span>在线</span></div>
+      </div>
+      <div class="mini4"><span class="m4 c"></span><span class="m4l"></span><span class="m4"></span><span class="m4l"></span><span class="m4"></span><span class="m4l"></span><span class="m4"></span></div>
+      <span class="cd online"></span>
+    </div>
+    <div class="pfoot" onclick="toast('proxy-hub 待处理 1 件：#27 查询失败 gh 超时 · 未接手 #33')">
+      <span class="fdot red"></span><span class="ftxt red">#27 查询失败 · 未接手 #33</span><span class="fmore">1 件</span>
+    </div>
+  </div>
+
+  <div class="pcard">
+    <div class="phead" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+      <span class="pname">ssh-manager-mcp</span><span class="pactive">2 活跃</span><span class="pjump">↗</span>
+    </div>
+    <div class="frow" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+      <div class="fmain">
+        <div class="fl1"><span class="fid">#28</span><span class="ftitle">批量端口转发</span><span class="kind feature">feature</span></div>
+        <div class="fl2"><span>实现 · 1 小时 24 分</span><span>·</span><span>在线</span></div>
+      </div>
+      <div class="mini4"><span class="m4 d"></span><span class="m4l"></span><span class="m4 c"></span><span class="m4l"></span><span class="m4"></span><span class="m4l"></span><span class="m4"></span></div>
+      <div class="bar"><span class="b f"></span><span class="b f"></span><span class="b f"></span><span class="b e"></span><span class="b e"></span><span class="bn">3/5</span></div>
+      <span class="cd online"></span>
+    </div>
+    <div class="pfoot" onclick="toast('ssh-manager-mcp：等待中 #30（等 #28 合并）')">
+      <span class="fdot grey"></span><span class="ftxt grey">等待中 #30 · 等 #28 合并</span><span class="fmore">—</span>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+  let tt;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600);
+  }
+</script>
+</body>
+</html>

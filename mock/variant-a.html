@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>方案 A · 按项目分组</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #161a22; --card2: #1b2029; --border: #262c38;
+    --text: #e6e9ef; --sub: #9aa3b2; --dim: #6b7280;
+    --cyan: #22d3ee; --green: #34d399; --red: #f87171; --yellow: #fbbf24; --purple: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.5; min-height: 100vh;
+  }
+  .panel { max-width: 420px; margin: 0 auto; padding: 14px 14px 90px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
+  h1 { font-size: 17px; font-weight: 700; letter-spacing: .2px; }
+  .refresh { font-size: 11px; color: var(--dim); }
+  .summary { font-size: 12px; color: var(--sub); margin-bottom: 12px; }
+  .summary b { color: var(--text); font-weight: 600; }
+  .summary .need { color: var(--yellow); font-weight: 600; }
+
+  .chips { display: flex; gap: 8px; margin-bottom: 14px; }
+  .chip {
+    flex: 1; text-align: center; padding: 6px 0; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--border); color: var(--sub);
+    font-size: 12.5px; cursor: pointer; user-select: none; transition: all .15s;
+  }
+  .chip.on { background: #1e3a5f; border-color: #2d5a8f; color: #cde8ff; font-weight: 600; }
+  .chip .n { font-family: var(--mono); margin-left: 2px; }
+
+  section.project { margin-bottom: 18px; }
+  .proj-head {
+    display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; cursor: pointer;
+  }
+  .proj-name { font-weight: 650; font-size: 13.5px; }
+  .proj-count { font-size: 11px; color: var(--dim); font-family: var(--mono); }
+  .jump { margin-left: auto; color: var(--dim); font-size: 13px; transition: color .15s; }
+  .proj-head:active .jump { color: var(--cyan); }
+
+  .flow-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s;
+  }
+  .flow-card:active { border-color: #3b4354; }
+  .frow1 { display: flex; align-items: center; gap: 7px; }
+  .fid { font-family: var(--mono); font-size: 12px; color: var(--cyan); }
+  .ftitle { font-weight: 600; font-size: 13.5px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0; }
+  .kind.feature { color: #7cc7ff; background: #16283a; }
+  .kind.fix { color: #fbbf24; background: #2d2410; }
+
+  .stages { display: flex; align-items: center; margin: 9px 0 7px; }
+  .stage { display: flex; align-items: center; gap: 4px; flex: 1; }
+  .stage .dot {
+    width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; border: 1.5px solid var(--border); color: var(--dim);
+  }
+  .stage.done .dot { border-color: var(--green); color: var(--green); background: rgba(52,211,153,.12); }
+  .stage.cur .dot { border-color: var(--cyan); color: var(--cyan); background: rgba(34,211,238,.15); box-shadow: 0 0 8px rgba(34,211,238,.35); }
+  .stage .sname { font-size: 10.5px; color: var(--dim); }
+  .stage.done .sname { color: var(--sub); }
+  .stage.cur .sname { color: var(--cyan); font-weight: 600; }
+  .link-line { flex: .4; height: 1.5px; background: var(--border); margin: 0 3px; }
+  .link-line.done { background: rgba(52,211,153,.4); }
+
+  .frow3 { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
+  .meta { color: var(--sub); }
+  .meta b { color: var(--text); font-weight: 600; }
+  .tickets { display: flex; align-items: center; gap: 2.5px; }
+  .t { width: 8px; height: 8px; border-radius: 2px; }
+  .t.f { background: var(--green); }
+  .t.e { background: transparent; border: 1px solid #3a4252; }
+  .tn { font-family: var(--mono); color: var(--sub); font-size: 10.5px; margin-left: 4px; }
+  .coord { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 11px; }
+  .coord .cd { width: 6px; height: 6px; border-radius: 50%; }
+  .coord.online { color: var(--green); } .coord.online .cd { background: var(--green); }
+  .coord.interrupted { color: var(--red); } .coord.interrupted .cd { background: var(--red); }
+  .coord.design { color: var(--purple); } .coord.design .cd { background: var(--purple); }
+
+  .action {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 12px 9px 14px; margin-bottom: 8px; position: relative;
+  }
+  .action::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px;
+  }
+  .action.red::before { background: var(--red); }
+  .action.yellow::before { background: var(--yellow); }
+  .action.grey::before { background: #4b5563; }
+  .a-title { font-size: 13px; font-weight: 600; }
+  .action.red .a-title { color: #fca5a5; }
+  .action.yellow .a-title { color: #fde68a; }
+  .action.grey .a-title { color: var(--sub); font-weight: 500; }
+  .a-cmd {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--cyan);
+    background: rgba(34,211,238,.08); border: 1px solid rgba(34,211,238,.2);
+    padding: 3px 9px; border-radius: 6px; cursor: pointer;
+  }
+  .a-cmd:active { background: rgba(34,211,238,.18); }
+  .a-link {
+    display: inline-flex; margin-top: 6px; margin-left: 8px; font-size: 11.5px; color: var(--sub);
+    cursor: pointer; padding: 3px 4px;
+  }
+  .a-link:active { color: var(--text); }
+
+  .minor {
+    display: flex; align-items: center; gap: 7px; padding: 7px 10px; margin-bottom: 6px;
+    font-size: 12.5px; color: var(--dim); background: transparent; border: 1px dashed var(--border);
+    border-radius: 8px; cursor: pointer;
+  }
+  .minor .mid { font-family: var(--mono); font-size: 11px; }
+  .minor .tag { font-size: 10px; color: #8b93a5; background: #1c212b; padding: 1px 6px; border-radius: 4px; flex-shrink: 0; }
+  .minor .wait-info { font-size: 11px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%) translateY(20px);
+    background: #232b3a; color: var(--text); font-size: 12.5px; padding: 8px 16px;
+    border-radius: 20px; border: 1px solid #37415a; opacity: 0; pointer-events: none;
+    transition: all .25s; white-space: nowrap; z-index: 99; font-family: var(--mono);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header><h1>Flow 进度</h1><span class="refresh">30 秒前刷新</span></header>
+  <div class="summary"><b>3 个项目</b> · <span class="need">4 件待处理</span> · 3 个 Flow 运行中</div>
+
+  <div class="chips">
+    <div class="chip on" data-f="all">全部</div>
+    <div class="chip" data-f="need">待处理<span class="n">4</span></div>
+    <div class="chip" data-f="run">运行中<span class="n">3</span></div>
+  </div>
+
+  <!-- orca-workflow -->
+  <section class="project" data-tags="run">
+    <div class="proj-head" onclick="toast('→ 已跳转 orca-workflow')">
+      <span class="proj-name">orca-workflow</span><span class="proj-count">2 活跃</span><span class="jump">↗</span>
+    </div>
+
+    <div class="flow-card" data-tags="run" onclick="toast('→ 已跳转 orca-workflow')">
+      <div class="frow1"><span class="fid">#84</span><span class="ftitle">Flow 进度 Orca 面板</span><span class="kind feature">feature</span></div>
+      <div class="stages">
+        <div class="stage cur"><div class="dot">●</div><span class="sname">设计</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">实现</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">审查</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">PR</span></div>
+      </div>
+      <div class="frow3"><span class="meta">设计 · <b>8 分钟</b></span>
+        <span class="coord design"><span class="cd"></span>讨论中</span></div>
+    </div>
+
+    <div class="action red" data-tags="need">
+      <div class="a-title">#79 WSL2 安装文档补全 · PR 与 main 有冲突</div>
+      <span class="a-cmd" onclick="event.stopPropagation();toast('已复制 /flow resume 79')">⌘ /flow resume 79</span>
+      <span class="a-link" onclick="event.stopPropagation();toast('在浏览器打开 PR #79 ↗')">打开 PR ↗</span>
+    </div>
+
+    <div class="action yellow" data-tags="need">
+      <div class="a-title">#84 设计讨论 · 等你回答 Gate 提问</div>
+      <span class="a-cmd" onclick="event.stopPropagation();toast('已复制 /flow switch <handle>')">⌘ /flow switch &lt;handle&gt;</span>
+    </div>
+
+    <div class="action grey" data-tags="need">
+      <div class="a-title">#82 已合并 · 待清理 worktree</div>
+      <span class="a-cmd" onclick="event.stopPropagation();toast('已复制 /flow merge 82')">⌘ /flow merge 82</span>
+    </div>
+  </section>
+
+  <!-- proxy-hub -->
+  <section class="project">
+    <div class="proj-head" onclick="toast('→ 已跳转 proxy-hub')">
+      <span class="proj-name">proxy-hub</span><span class="proj-count">2 活跃</span><span class="jump">↗</span>
+    </div>
+
+    <div class="flow-card" data-tags="run" onclick="toast('→ 已跳转 proxy-hub')">
+      <div class="frow1"><span class="fid">#31</span><span class="ftitle">连接池偶发泄漏</span><span class="kind fix">fix</span></div>
+      <div class="stages">
+        <div class="stage cur"><div class="dot">●</div><span class="sname">诊断</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">实现</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">审查</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">PR</span></div>
+      </div>
+      <div class="frow3"><span class="meta">诊断 · <b>12 分钟</b></span>
+        <span class="coord online"><span class="cd"></span>在线</span></div>
+    </div>
+
+    <div class="action red" data-tags="need">
+      <div class="a-title">#27 状态查询失败 · gh 请求超时</div>
+      <span class="a-cmd" onclick="event.stopPropagation();toast('已复制 /flow')">⌘ /flow（重查）</span>
+    </div>
+
+    <div class="minor" data-tags="" onclick="toast('已复制 /flow #33')">
+      <span class="tag">未接手</span><span class="mid">#33</span>
+      <span>支持 IPv6 出口</span>
+      <span class="a-cmd" style="margin:0 0 0 auto" onclick="event.stopPropagation();toast('已复制 /flow #33')">/flow #33</span>
+    </div>
+  </section>
+
+  <!-- ssh-manager-mcp -->
+  <section class="project">
+    <div class="proj-head" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+      <span class="proj-name">ssh-manager-mcp</span><span class="proj-count">2 活跃</span><span class="jump">↗</span>
+    </div>
+
+    <div class="flow-card" data-tags="run" onclick="toast('→ 已跳转 ssh-manager-mcp')">
+      <div class="frow1"><span class="fid">#28</span><span class="ftitle">批量端口转发</span><span class="kind feature">feature</span></div>
+      <div class="stages">
+        <div class="stage done"><div class="dot">✓</div></div><div class="link-line done"></div>
+        <div class="stage cur"><div class="dot">●</div><span class="sname">实现</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">审查</span></div><div class="link-line"></div>
+        <div class="stage"><div class="dot"></div><span class="sname">PR</span></div>
+      </div>
+      <div class="frow3">
+        <span class="meta">实现 · <b>1 小时 24 分</b></span>
+        <span class="tickets"><span class="t f"></span><span class="t f"></span><span class="t f"></span><span class="t e"></span><span class="t e"></span><span class="tn">3/5</span></span>
+        <span class="coord online"><span class="cd"></span>在线</span></div>
+    </div>
+
+    <div class="minor" onclick="toast('#30 等 #28 合并后自动可接')">
+      <span class="tag">等待中</span><span class="mid">#30</span>
+      <span>转发规则导入导出</span>
+      <span class="wait-info" style="margin-left:auto">等 #28 合并</span>
+    </div>
+  </section>
+</div>
+<div id="toast"></div>
+
+<script>
+  let tt;
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600);
+  }
+  document.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', () => {
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
+    chip.classList.add('on');
+    const f = chip.dataset.f;
+    document.querySelectorAll('.flow-card, .action, .minor').forEach(el => {
+      const tags = (el.dataset.tags || '').split(' ');
+      el.classList.toggle('hidden', f !== 'all' && !tags.includes(f));
+    });
+  }));
+</script>
+</body>
+</html>
