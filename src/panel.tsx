@@ -13,6 +13,7 @@ import {
   RelativeTime,
   Row,
   set,
+  shell,
   Spinner,
   Stack,
   Text,
@@ -22,10 +23,16 @@ import './protocol'
 import type {
   FlowPanelSnapshot,
   ProjectSection,
-  RunningFlow
+  RunningFlow,
+  StatusAction,
+  UnclaimedItem,
+  WaitingItem
 } from './protocol'
 
+type SnapshotFilter = 'all' | 'actions' | 'running'
+
 const snapshot = atom<FlowPanelSnapshot | null>(null)
+const filter = atom<SnapshotFilter>('all')
 
 interface StageInfo {
   key: string
@@ -52,6 +59,30 @@ const COORDINATOR_LABELS: Record<RunningFlow['coordinator'], { label: string; to
   design: { label: '讨论中', tone: 'accent' }
 }
 
+const FILTERS: { key: SnapshotFilter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'actions', label: '待处理' },
+  { key: 'running', label: '运行中' }
+]
+
+function sectionHasActions(section: ProjectSection): boolean {
+  return (section.model?.actions ?? []).length > 0
+}
+
+function sectionHasRunning(section: ProjectSection): boolean {
+  return (section.model?.running ?? []).length > 0
+}
+
+function visibleSections(
+  sections: readonly ProjectSection[],
+  currentFilter: SnapshotFilter
+): ProjectSection[] {
+  if (currentFilter === 'all') return [...sections]
+  return sections.filter(
+    currentFilter === 'actions' ? sectionHasActions : sectionHasRunning
+  )
+}
+
 function stagesOf(kind: string | null): StageInfo[] {
   return kind === 'fix' ? FIX_STAGES : FEATURE_STAGES
 }
@@ -59,6 +90,10 @@ function stagesOf(kind: string | null): StageInfo[] {
 function summaryText(current: FlowPanelSnapshot): string {
   const { projects, actions, running } = current.totals
   return `${projects} 个项目 · ${actions} 件待处理 · ${running} 个 Flow 运行中`
+}
+
+function filterCount(current: FlowPanelSnapshot, key: SnapshotFilter): number {
+  return current.totals[key === 'all' ? 'running' : key]
 }
 
 function ticketProgress(flow: RunningFlow): string | null {
@@ -90,28 +125,44 @@ export function setup(ctx: PanelContext): void {
 }
 
 function SummaryBar({ current }: { current: FlowPanelSnapshot }) {
+  const activeFilter = read(filter)
   return (
     <Card>
-      <Row justify="between" align="center" gap="sm">
-        <Text size="sm">{summaryText(current)}</Text>
-        <Row gap="xs" align="center">
-          {current.refreshedAt !== null ? (
-            <Text muted size="xs">
-              <RelativeTime at={current.refreshedAt} /> 刷新
-            </Text>
-          ) : null}
-          <Button
-            key="flow-refresh"
-            size="sm"
-            variant="ghost"
-            icon="refresh"
-            disabled={current.refreshing}
-            onPress={() => void refresh()}
-          >
-            刷新
-          </Button>
+      <Stack gap="xs">
+        <Row justify="between" align="center" gap="sm">
+          <Text size="sm">{summaryText(current)}</Text>
+          <Row gap="xs" align="center">
+            {current.refreshedAt !== null ? (
+              <Text muted size="xs">
+                <RelativeTime at={current.refreshedAt} /> 刷新
+              </Text>
+            ) : null}
+            <Button
+              key="flow-refresh"
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              disabled={current.refreshing}
+              onPress={() => void refresh()}
+            >
+              刷新
+            </Button>
+          </Row>
         </Row>
-      </Row>
+        <Row gap="xs" align="center">
+          {FILTERS.map((candidate) => (
+            <Button
+              key={`flow-filter-${candidate.key}`}
+              size="sm"
+              variant={candidate.key === activeFilter ? 'solid' : 'ghost'}
+              tone={candidate.key === 'actions' ? 'warning' : 'accent'}
+              onPress={() => set(filter, candidate.key)}
+            >
+              {`${candidate.label} ${filterCount(current, candidate.key)}`}
+            </Button>
+          ))}
+        </Row>
+      </Stack>
     </Card>
   )
 }
@@ -144,6 +195,20 @@ function StageProgress({ flow }: { flow: RunningFlow }) {
 function CoordinatorBadge({ flow }: { flow: RunningFlow }) {
   const info = COORDINATOR_LABELS[flow.coordinator]
   return <Badge tone={info.tone}>{info.label}</Badge>
+}
+
+function actionTierTone(tier: number): 'danger' | 'warning' | 'neutral' {
+  if (tier <= 2) return 'danger'
+  if (tier <= 4) return 'warning'
+  return 'neutral'
+}
+
+async function copyCommand(text: string): Promise<void> {
+  await plugin.request('flow.copy', { text })
+}
+
+async function openExternal(url: string): Promise<void> {
+  await shell.openExternal(url)
 }
 
 function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlow }) {
@@ -192,7 +257,97 @@ function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlo
   )
 }
 
+function ActionRow({ action }: { action: StatusAction }) {
+  const command = action.command
+  const link = action.link
+  return (
+    <Callout tone={actionTierTone(action.tier)} title={action.text}>
+      <Stack gap="xs">
+        <Text tone={actionTierTone(action.tier)} size="sm">
+          {action.text}
+        </Text>
+        <Row justify="end" align="center" gap="xs">
+          {command !== null ? (
+            <Button
+              key={`copy-${action.flowId}-${action.index ?? 0}`}
+              size="sm"
+              variant="ghost"
+              onPress={() => void copyCommand(command)}
+            >
+              {command}
+            </Button>
+          ) : null}
+          {link !== null ? (
+            <Button
+              key={`link-${action.flowId}-${action.index ?? 0}`}
+              size="sm"
+              variant="outline"
+              onPress={() => void openExternal(link)}
+            >
+              打开链接 ↗
+            </Button>
+          ) : null}
+        </Row>
+      </Stack>
+    </Callout>
+  )
+}
+
+const MINOR_ROWS = 3
+
+function unclaimedRowText(item: UnclaimedItem): string {
+  return `#${item.number} ${item.title} · 未接手`
+}
+
+function waitingRowText(item: WaitingItem): string {
+  const waitingOn = item.waitingOn.map((number) => `#${number}`).join('、')
+  return `#${item.number} ${item.title} · 等 ${waitingOn} 合并`
+}
+
+function MinorRows({ section }: { section: ProjectSection }) {
+  const model = section.model
+  if (model === null) return null
+  const unclaimed = model.unclaimed.items.slice(0, MINOR_ROWS)
+  const unclaimedMore = model.unclaimed.items.length - unclaimed.length + model.unclaimed.more
+  const waiting = model.waiting.items.slice(0, MINOR_ROWS)
+  const waitingMore = model.waiting.items.length - waiting.length + model.waiting.more
+  return (
+    <Stack gap="xs">
+      {model.unclaimed.mergeFirst.length > 0 ? (
+        <Callout tone="warning" icon="warning">
+          {`先 /flow merge ${model.unclaimed.mergeFirst.join('、')} 再开新 Flow`}
+        </Callout>
+      ) : null}
+      {unclaimed.map((item) => (
+        <Text key={`unclaimed-${section.projectId}-${item.number}`} muted size="xs">
+          {unclaimedRowText(item)}
+        </Text>
+      ))}
+      {unclaimedMore > 0 ? (
+        <Text key={`unclaimed-more-${section.projectId}`} muted size="xs">
+          {`另有 ${unclaimedMore} 个未接手`}
+        </Text>
+      ) : null}
+      {waiting.map((item) => (
+        <Text key={`waiting-${section.projectId}-${item.number}`} muted size="xs">
+          {waitingRowText(item)}
+        </Text>
+      ))}
+      {waitingMore > 0 ? (
+        <Text key={`waiting-more-${section.projectId}`} muted size="xs">
+          {`另有 ${waitingMore} 个等待中`}
+        </Text>
+      ) : null}
+    </Stack>
+  )
+}
+
 function ProjectSectionView({ section }: { section: ProjectSection }) {
+  const currentFilter = read(filter)
+  const showRunning = currentFilter === 'all' || currentFilter === 'running'
+  const showActions = currentFilter === 'all' || currentFilter === 'actions'
+  const running = showRunning ? section.model?.running ?? [] : []
+  const actions = showActions ? section.model?.actions ?? [] : []
   return (
     <Stack gap="xs">
       <Row justify="between" align="center">
@@ -214,9 +369,9 @@ function ProjectSectionView({ section }: { section: ProjectSection }) {
           {`刷新失败：${section.error}`}
         </Callout>
       ) : null}
-      {(section.model?.running ?? []).length > 0 ? (
+      {running.length > 0 ? (
         <List label={`${section.name} 的 Flow`}>
-          {(section.model?.running ?? []).map((flow) => (
+          {running.map((flow) => (
             <FlowCard
               section={section}
               flow={flow}
@@ -225,8 +380,35 @@ function ProjectSectionView({ section }: { section: ProjectSection }) {
           ))}
         </List>
       ) : null}
+      {actions.length > 0 ? (
+        <Stack gap="xs">
+          {actions.map((action, index) => (
+            <ActionRow
+              key={`action-${section.projectId}-${action.flowId}-${action.index ?? index}`}
+              action={action}
+            />
+          ))}
+        </Stack>
+      ) : null}
+      {currentFilter === 'all' ? <MinorRows section={section} /> : null}
     </Stack>
   )
+}
+
+function ProjectSections({ current }: { current: FlowPanelSnapshot }) {
+  const currentFilter = read(filter)
+  const sections = visibleSections(current.projects, currentFilter)
+  if (sections.length === 0) {
+    return (
+      <EmptyState
+        icon="activity"
+        title={currentFilter === 'actions' ? '没有需要你处理的事项' : '没有进行中的 Flow'}
+      />
+    )
+  }
+  return sections.map((section) => (
+    <ProjectSectionView key={`section-${section.projectId}`} section={section} />
+  ))
 }
 
 function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
@@ -281,9 +463,7 @@ export default function Panel() {
       {current.projects.length === 0 ? (
         <EmptyState icon="activity" title="没有进行中的 Flow" />
       ) : (
-        current.projects.map((section) => (
-          <ProjectSectionView key={`section-${section.projectId}`} section={section} />
-        ))
+        <ProjectSections current={current} />
       )}
     </Stack>
   )

@@ -9,6 +9,7 @@ import {
   type ProjectRefreshInput,
   type WorkspaceRecord
 } from './aggregate'
+import { copyText as defaultCopyText } from './clipboard'
 import { DEFAULT_FLOWCTL_PATH, loadStatusModel as defaultLoadStatusModel, runIo as defaultRunIo } from './flowctl'
 import './protocol'
 import type { FlowPanelSnapshot, StatusIo, StatusModel, StatusModelFn } from './protocol'
@@ -26,6 +27,7 @@ export interface FlowWorkerDeps {
   now: () => number
   setTimer: (callback: () => void, ms: number) => unknown
   clearTimer: (handle: unknown) => void
+  copyText: (text: string) => Promise<void>
 }
 
 const defaultFlowWorkerDeps: FlowWorkerDeps = {
@@ -33,7 +35,8 @@ const defaultFlowWorkerDeps: FlowWorkerDeps = {
   runIo: defaultRunIo,
   now: () => Date.now(),
   setTimer: (callback, ms) => setTimeout(callback, ms),
-  clearTimer: (handle) => clearTimeout(handle as number)
+  clearTimer: (handle) => clearTimeout(handle as number),
+  copyText: defaultCopyText
 }
 
 export interface FlowWorker {
@@ -188,6 +191,20 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
       return { opened: true }
     } catch {
       return { opened: false }
+    }
+  })
+
+  orca.panels.handle('flow.copy', async ({ text }) => {
+    try {
+      await deps.copyText(text)
+      await orca.host.call('notifications.show', { title: `已复制 ${text}` })
+      return { copied: true }
+    } catch {
+      await orca.host.call('notifications.show', {
+        title: '复制失败',
+        body: `命令：${text}`
+      })
+      return { copied: false }
     }
   })
 

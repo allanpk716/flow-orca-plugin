@@ -219,6 +219,7 @@ interface WorkerHarness {
 interface HarnessOptions {
   storage?: Record<string, unknown>
   loadStatusModel?: () => Promise<{ path: string; statusModel: StatusModelFn }>
+  copyText?: (text: string) => Promise<void>
   projects?: ProjectRow[]
   projectListResult?: () => { projects: ProjectRow[]; truncated: boolean }
   modelsByPath?: Map<string, () => StatusModel>
@@ -263,6 +264,7 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
   main.setFlowWorkerDepsForTests({
     loadStatusModel,
     runIo,
+    copyText: options.copyText ?? (async () => undefined),
     now: () => currentTime.value,
     setTimer: (callback: () => void, ms: number) => {
       const entry: FakeTimer = {
@@ -473,6 +475,40 @@ test('opens the flow worktree, falls back to the main workspace, and refuses wit
     { opened: false }
   )
   assert.equal(opened.length, 2)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('copies a command, then notifies with the copied text', async () => {
+  const { worker, host } = await mountFlowWorker()
+  host.respond('notifications.show', () => ({ delivered: true }))
+
+  assert.deepEqual(await worker.request('flow.copy', { text: '/flow switch term_8' }), {
+    copied: true
+  })
+
+  assert.deepEqual(host.callsOf('notifications.show'), [
+    { title: '已复制 /flow switch term_8' }
+  ])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('reports a failed copy with the command text', async () => {
+  const { worker, host } = await mountFlowWorker({
+    copyText: async () => {
+      throw new Error('pbcopy unavailable')
+    }
+  })
+  host.respond('notifications.show', () => ({ delivered: true }))
+
+  assert.deepEqual(await worker.request('flow.copy', { text: '/flow merge 82' }), {
+    copied: false
+  })
+
+  assert.deepEqual(host.callsOf('notifications.show'), [
+    { title: '复制失败', body: '命令：/flow merge 82' }
+  ])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

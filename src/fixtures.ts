@@ -40,19 +40,56 @@ export function normalSnapshot(): FlowPanelSnapshot {
     actions: [
       {
         flowId: 8,
-        tier: 1,
+        tier: 3,
         status: 'pending_gate',
         text: '#8 增加导出按钮 → 到 Coordinator 标签页回答',
         label: '#8 增加导出按钮',
         action: '到 Coordinator 标签页回答',
         command: '/flow switch term_8',
-        link: null,
+        link: 'https://github.com/allanpk716/alpha-repo/issues/8',
         index: 1,
         progress: 'stage:design 票 0/0',
         active: true,
         hint: null
       }
-    ]
+    ],
+    unclaimed: {
+      items: [
+        {
+          number: 9,
+          title: '支持 IPv6 出口',
+          triage: false,
+          text: '#9 支持 IPv6 出口 · 未接手',
+          label: '#9 支持 IPv6 出口',
+          action: '未接手',
+          command: '/flow #9',
+          index: 0
+        },
+        {
+          number: 11,
+          title: '重试构建失败',
+          triage: false,
+          text: '#11 重试构建失败 · 未接手',
+          label: '#11 重试构建失败',
+          action: '未接手',
+          command: '/flow #11',
+          index: 1
+        },
+        {
+          number: 10,
+          title: '清理废弃接口',
+          triage: false,
+          text: '#10 清理废弃接口 · 未接手',
+          label: '#10 清理废弃接口',
+          action: '未接手',
+          command: '/flow #10',
+          index: 2
+        }
+      ],
+      more: 2,
+      mergeFirst: [],
+      error: null
+    }
   })
   const proxyModel = statusModelFixture({
     running: [
@@ -66,7 +103,31 @@ export function normalSnapshot(): FlowPanelSnapshot {
         coordinator: 'interrupted',
         hasAction: false
       }
-    ]
+    ],
+    waiting: {
+      items: [
+        {
+          number: 33,
+          title: '支持 IPv6 出口',
+          triage: false,
+          waitingOn: [31]
+        },
+        {
+          number: 34,
+          title: '转发规则导入导出',
+          triage: false,
+          waitingOn: [31, 32]
+        },
+        {
+          number: 35,
+          title: '重放失败请求',
+          triage: false,
+          waitingOn: [32]
+        }
+      ],
+      more: 2,
+      error: null
+    }
   })
   const alpha: ProjectSection = {
     projectId: 'p-alpha',
