@@ -1,44 +1,107 @@
 # Flow Orca 插件
 
-orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里看**多个仓库**的 Flow
-状态（需要你处理 / 运行中 / 未接手 / 等待中），点击项目和 Flow 卡片直接跳转到
-对应 Orca workspace。面板 UI 已按 mockit 拍板的 A 方案（按项目分组）定稿，见
-`mock/`。
+orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里只读查看**多个仓库**的 Flow
+状态（需要你处理 / 运行中 / 未接手 / 等待中），点击项目分节和 Flow 卡片直接跳转到对应
+Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定稿，见 `mock/`。
 
-状态：立项中（issue #1），尚未发布。首个可用版本发布后安装方式：
+状态：v0.1.0 代码已完成并通过本机真机验收；正式 tag 与 catalog 发布属于合并后的后续
+人工事项。
+
+## 安装
+
+正式安装（发布后可用）：
 
 ```sh
-orca plugin install allanpk716/flow-orca-plugin   # 首次，按提示带 --approve <fingerprint> 重跑
-orca plugin update allanpk716.flow                # 之后取最新的 vX.Y.Z tag
+orca plugin install allanpk716/flow-orca-plugin
+orca plugin update allanpk716.flow
 ```
+
+首次安装运行代码的插件时，Orca 会返回 `approval_required` 并给出绑定当前插件、文件和
+权限的 fingerprint。**由使用者确认后**，按提示带 `--approve <fingerprint>` 重跑；不要
+把 fingerprint 交给其他插件或版本。
+
+开发时可以从本地目录安装：
+
+```sh
+orca plugin install /path/to/flow-orca-plugin
+```
+
+同样先确认 `approval_required` 里列出的访问范围，再用 Orca 返回的 fingerprint 重跑。
+插件设置里的 `flowctlPath` 留空时，默认使用
+`~/.claude/skills/flow/flowctl.mjs`；也可以填写 orca-workflow 的
+`skills/flow/flowctl.mjs` 实际路径。
 
 ## 与 orca-workflow 的关系
 
-- 本插件是 [orca-workflow](https://github.com/allanpk716/orca-workflow) 的伴生
-  插件：只读展示 Flow 状态，不执行任何 `/flow` 命令；数据来自各仓库的 GitHub
-  Issues（`flow:active` / `flow:ready` 标签）和 Orca 的 workspace / agent 状态。
-- **终端 Watch 不受影响**：`/flow watch` 的终端看板照常可用。手机版 Orca 不支持
-  插件面板，在手机上请继续用终端 Watch 看进度。
-- 第一版只覆盖本机（local host）注册的项目；远程主机上的仓库后续再支持。
+- 本插件是 [orca-workflow](https://github.com/allanpk716/orca-workflow) 的伴生插件：
+  只读展示 Flow 状态，不执行任何 `/flow` 写命令；数据来自同一个 `statusModel`。
+- **终端 Watch 不受影响**：`/flow watch` 照常可用。手机版 Orca 不支持插件面板，在手机
+  上请继续用终端 Watch 看进度。
+- 第一版只覆盖本机（local host）注册且未隐藏的 git 项目；远程主机上的仓库后续再支持。
+- 命令复制目前只保证 macOS（`pbcopy`）；失败时通知里会带命令原文。
 
 ## 开发
 
 ```sh
 orca plugin types . --json
-npx tsc -p .
+npx -p typescript tsc -p .
 orca plugin test . --json
 orca plugin validate . --json
 orca plugin check . --json
 ```
 
-面板场景截图（可用后）：
+`orca plugin test` 会运行 worker 与面板测试；`orca plugin check` 会校验 manifest 并渲染
+每个 check 场景。
+
+## 截图
+
+四个 deterministic 场景：
 
 ```sh
-orca plugin shot . --scenario normal --panel flow
+orca plugin shot . --scenario normal --panel flow --width 420
+orca plugin shot . --scenario empty --panel flow --width 420
+orca plugin shot . --scenario flowctl-missing --panel flow --width 420
+orca plugin shot . --scenario repo-failed --panel flow --width 420
 ```
 
-如果插件尚未获得本机授权，Orca 会返回 `approval_required`（退出码 3）。不要自动
-批准，由使用者确认后再处理。
+安装后的真机面板和状态栏：
+
+```sh
+orca plugin shot local.flow --panel flow --width 420
+orca plugin shot local.flow --status-bar
+```
+
+`--act` 可以驱动筛选 chips 和跳转按钮，例如：
+
+```sh
+orca plugin shot local.flow --panel flow --act '[{"press":{"text":"待处理 1"}}]'
+```
+
+注意：Orca 的截图 harness 故意不替真人打开外链；链接按钮调用 `shell.openExternal`
+由面板测试覆盖，链接目标再用本机浏览器打开验证。
+
+## 本机验收记录
+
+2026-12-21 在 macOS 本机 Orca 上完成：
+
+- 从本地目录安装 `local.flow` 0.1.0，并只用 Orca 返回的 fingerprint 批准本插件。
+- 终端 `/flow` 与面板口径一致：
+  - `orca-workflow`：一条待决 Gate action（复制 `/flow switch term_…`），`#84` 处于
+    `review`，票 `3/3`。
+  - `proxy-hub`：只有未接手 `#63`，按「活跃仓库」定义不显示项目分节。
+  - `ssh-manager-mcp`：只有未接手 `#371`、`#373`，同样不显示项目分节。
+  - 当前面板另显示本仓库的 `#1` Flow；截图见 `.orca/shots/local-flow-live.png`。
+- 逐项验证：项目分节与 Flow 卡片跳转、待处理/运行中筛选 chips、命令复制与通知、
+  `shell.openExternal` 链接目标、状态栏文案和颜色。截图路径：
+  `.orca/shots/local-flow-filter-actions.png`、
+  `.orca/shots/local-flow-filter-running.png`、
+  `.orca/shots/local-flow-open-project.png`、`.orca/shots/local-flow-open-flow.png`、
+  `.orca/shots/local-flow-copy-command.png`、`.orca/shots/local-flow-status-bar.png`。
+- `orca-workflow` 终端 `/flow watch` 正常刷新 `#84 review` 状态。
+- 验收发现初始 GitHub 刷新较慢会让 worker 超过 Orca 激活时限；已改为激活先就绪、首轮
+  刷新后台执行，并有测试覆盖。
+
+截图由本机命令生成，`.orca/` 不入库；上面的路径用于追溯当时验收结果。
 
 ## mock 拍板记录
 

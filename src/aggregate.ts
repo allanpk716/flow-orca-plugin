@@ -1,0 +1,191 @@
+import type {
+  FlowPanelSnapshot,
+  PanelErrorKind,
+  ProjectSection,
+  StatusModel
+} from './protocol'
+
+export interface ProjectRecord {
+  projectId: string
+  name: string
+  path: string
+  kind: 'git' | 'folder'
+  hostId: string | null
+  hidden: boolean
+}
+
+export interface WorkspaceRecord {
+  id: string
+  kind: 'worktree' | 'folder'
+  projectId: string | null
+  path: string
+  branch: string | null
+}
+
+export interface ProjectRefreshInput {
+  project: ProjectRecord
+  /** This round's model, or null when its statusModel call failed. */
+  model: StatusModel | null
+  error: string | null
+}
+
+export interface AggregateOptions {
+  refreshedAt: number
+  error: { kind: PanelErrorKind; message: string } | null
+  flowctlPath: string | null
+  projects: ProjectRefreshInput[]
+  workspaces: WorkspaceRecord[]
+  /** The previous snapshot's sections, for keeping the last model on failure. */
+  previous: ProjectSection[]
+}
+
+const FLOW_BRANCH_RE = /^flow-(\d+)$/
+
+export function isActiveModel(model: StatusModel): boolean {
+  return model.running.length > 0 || model.actions.length > 0
+}
+
+export function activeCountOf(model: StatusModel): number {
+  const flowIds = new Set<string>()
+  for (const flow of model.running) flowIds.add(String(flow.flowId))
+  for (const action of model.actions) flowIds.add(String(action.flowId))
+  return flowIds.size
+}
+
+function compareByName(
+  left: { name: string },
+  right: { name: string }
+): number {
+  return left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true })
+}
+
+export function localGitProjects(
+  projects: readonly {
+    id: string
+    name: string
+    kind: 'git' | 'folder'
+    hostId: string | null
+    path: string
+    hidden?: boolean
+  }[]
+): ProjectRecord[] {
+  return projects
+    .filter((project) => project.hostId === 'local' && project.kind === 'git' && !project.hidden)
+    .map((project) => ({
+      projectId: project.id,
+      name: project.name,
+      path: project.path,
+      kind: project.kind,
+      hostId: project.hostId,
+      hidden: project.hidden === true
+    }))
+    .sort(compareByName)
+}
+
+export function workspaceRecords(
+  workspaces: readonly {
+    id: string
+    kind: 'worktree' | 'folder'
+    projectId?: string | null
+    path: string
+    branch: string | null
+  }[]
+): WorkspaceRecord[] {
+  return workspaces
+    .map((workspace) => ({
+      id: workspace.id,
+      kind: workspace.kind,
+      projectId: workspace.projectId ?? null,
+      path: workspace.path,
+      branch: workspace.branch
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id))
+}
+
+function buildSection(
+  input: ProjectRefreshInput,
+  previous: ProjectSection | undefined,
+  workspaces: readonly WorkspaceRecord[]
+): ProjectSection {
+  const { project, model, error } = input
+  const keptModel = model ?? previous?.model ?? null
+  const own = workspaces.filter((workspace) => workspace.projectId === project.projectId)
+  const main =
+    own.find(
+      (workspace) => workspace.path === project.path && workspace.kind === 'folder'
+    ) ?? own.find((workspace) => workspace.path === project.path) ?? null
+  const flowWorkspaces: Record<string, string> = {}
+  for (const workspace of own) {
+    const match = FLOW_BRANCH_RE.exec(workspace.branch ?? '')
+    if (match !== null) flowWorkspaces[match[1] ?? ''] = workspace.id
+  }
+  return {
+    projectId: project.projectId,
+    name: project.name,
+    path: project.path,
+    mainWorkspaceId: main?.id ?? null,
+    flowWorkspaces,
+    activeCount: keptModel === null ? 0 : activeCountOf(keptModel),
+    error,
+    model: keptModel
+  }
+}
+
+export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot {
+  const previousById = new Map(options.previous.map((section) => [section.projectId, section]))
+  const sections = options.projects
+    .map((input) => buildSection(input, previousById.get(input.project.projectId), options.workspaces))
+    .filter(
+      (section) =>
+        section.error !== null || (section.model !== null && isActiveModel(section.model))
+    )
+    .sort(compareByName)
+  const totals = {
+    projects: sections.length,
+    actions: sections.reduce((sum, section) => sum + (section.model?.actions.length ?? 0), 0),
+    running: sections.reduce((sum, section) => sum + (section.model?.running.length ?? 0), 0)
+  }
+  return {
+    refreshedAt: options.refreshedAt,
+    refreshing: false,
+    error: options.error,
+    flowctlPath: options.flowctlPath,
+    totals,
+    projects: sections
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Reads back a stored snapshot, or null when it does not have the contract's shape. */
+export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
+  if (!isRecord(value)) return null
+  const { refreshedAt, refreshing, error, flowctlPath, totals, projects } = value
+  if (typeof refreshedAt !== 'number' && refreshedAt !== null) return null
+  if (typeof refreshing !== 'boolean') return null
+  if (flowctlPath !== null && typeof flowctlPath !== 'string') return null
+  if (error !== null) {
+    if (!isRecord(error)) return null
+    if (error.kind !== 'flowctl_missing' && error.kind !== 'project_list_failed') return null
+    if (typeof error.message !== 'string') return null
+  }
+  if (!isRecord(totals)) return null
+  for (const key of ['projects', 'actions', 'running'] as const) {
+    if (typeof totals[key] !== 'number') return null
+  }
+  if (!Array.isArray(projects)) return null
+  for (const section of projects) {
+    if (!isRecord(section)) return null
+    if (typeof section.projectId !== 'string') return null
+    if (typeof section.name !== 'string') return null
+    if (typeof section.path !== 'string') return null
+    if (section.mainWorkspaceId !== null && typeof section.mainWorkspaceId !== 'string') return null
+    if (!isRecord(section.flowWorkspaces)) return null
+    if (typeof section.activeCount !== 'number') return null
+    if (section.error !== null && typeof section.error !== 'string') return null
+    if (section.model !== null && !isRecord(section.model)) return null
+  }
+  return { ...(value as unknown as FlowPanelSnapshot), refreshing: false }
+}

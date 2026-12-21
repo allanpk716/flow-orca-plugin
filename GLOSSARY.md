@@ -1,0 +1,29 @@
+# Flow Orca 插件
+
+orca-workflow 的伴生 Orca 插件：在一个侧边栏面板里只读展示本机多个仓库的 Flow 状态。Flow、Flow ID、Coordinator、Gate、Watch、Ticket、Stage 等术语以 orca-workflow 的 `GLOSSARY.md` 为准，本文件只收插件自己的词。
+
+## Language
+
+**面板**（Flow 进度面板）:
+插件在 Orca 右侧栏提供的「Flow 进度」视图，汇总所有显示中的仓库。
+_Avoid_: 看板, dashboard（终端里的看板叫 Watch）
+
+**项目分节**:
+面板里一个仓库对应的一节，节头是项目名、活跃数和跳转入口，下面是该仓库的 Flow 卡片、action 行、未接手行和等待中行。
+_Avoid_: 项目卡片, repo 卡
+
+**Flow 卡片**:
+项目分节里一个运行中（`flow:active`）Flow 的卡片，展示阶段进度、当前阶段时长、票进度和 Coordinator 徽章。
+_Avoid_: 任务卡
+
+**action 行**:
+一条「需要你处理」的事项，来自 flowctl 状态模型的 action，按 tier 着色，可带命令或链接。
+_Avoid_: 待办, todo
+
+**活跃仓库**:
+当前至少有一个 `flow:active` / `flow:ready` Flow 或一条 action 的仓库；面板只为活跃仓库显示项目分节。
+_Avoid_: 有效仓库
+
+**空闲仓库**:
+本机已注册、但当前没有 Flow 也没有 action 的 git 仓库；不显示，只低频探测是否变为活跃仓库。
+_Avoid_: 沉睡仓库, 不活跃仓库

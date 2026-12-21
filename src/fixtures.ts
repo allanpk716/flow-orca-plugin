@@ -1,0 +1,226 @@
+import type { FlowPanelSnapshot, ProjectSection, StatusModel } from './protocol'
+
+function statusModelFixture(overrides?: Partial<StatusModel>): StatusModel {
+  return {
+    actions: [],
+    running: [],
+    unclaimed: { items: [], more: 0, mergeFirst: [], error: null },
+    waiting: { items: [], more: 0, error: null },
+    completed: [],
+    ...overrides
+  }
+}
+
+const REFRESHED_AT = 1_766_000_000_000
+
+export function normalSnapshot(): FlowPanelSnapshot {
+  const alphaModel = statusModelFixture({
+    running: [
+      {
+        flowId: 7,
+        title: '修复问候语输出',
+        kind: 'fix',
+        stage: 'implement',
+        stageStartedAt: REFRESHED_AT - 5 * 60_000,
+        tickets: { completed: 4, total: 14 },
+        coordinator: 'online',
+        hasAction: false
+      },
+      {
+        flowId: 8,
+        title: '增加导出按钮',
+        kind: 'feature',
+        stage: 'design',
+        stageStartedAt: null,
+        tickets: { completed: 0, total: 0 },
+        coordinator: 'design',
+        hasAction: true
+      }
+    ],
+    actions: [
+      {
+        flowId: 12,
+        tier: 2,
+        status: 'pr_closed',
+        text: '#12 PR 已关闭未合并 → /flow resume 12',
+        label: '#12 PR 已关闭未合并',
+        action: '/flow resume 12',
+        command: '/flow resume 12',
+        link: null,
+        index: 1,
+        progress: 'stage:pr 票 5/5',
+        active: false,
+        hint: null
+      },
+      {
+        flowId: 8,
+        tier: 3,
+        status: 'pending_gate',
+        text: '#8 增加导出按钮 → 到 Coordinator 标签页回答（/flow switch term_8）',
+        label: '#8 增加导出按钮',
+        action: '到 Coordinator 标签页回答（/flow switch term_8）',
+        command: '/flow switch term_8',
+        link: 'https://github.com/allanpk716/alpha-repo/issues/8',
+        index: 2,
+        progress: 'stage:design 票 0/0',
+        active: true,
+        hint: null
+      }
+    ],
+    unclaimed: {
+      items: [
+        {
+          number: 9,
+          title: '支持 IPv6 出口',
+          triage: false,
+          text: '#9 支持 IPv6 出口 → /flow #9',
+          label: '#9 支持 IPv6 出口',
+          action: '/flow #9',
+          command: '/flow #9',
+          index: 3
+        },
+        {
+          number: 11,
+          title: '重试构建失败',
+          triage: true,
+          text: '#11 重试构建失败（待分诊） → /flow #11',
+          label: '#11 重试构建失败（待分诊）',
+          action: '/flow #11',
+          command: '/flow #11',
+          index: 4
+        },
+        {
+          number: 10,
+          title: '清理废弃接口',
+          triage: false,
+          text: '#10 清理废弃接口 → /flow #10',
+          label: '#10 清理废弃接口',
+          action: '/flow #10',
+          command: '/flow #10',
+          index: 5
+        }
+      ],
+      more: 2,
+      mergeFirst: [],
+      error: null
+    }
+  })
+  const proxyModel = statusModelFixture({
+    running: [
+      {
+        flowId: 31,
+        title: '连接池偶发泄漏',
+        kind: 'fix',
+        stage: 'diagnose',
+        stageStartedAt: null,
+        tickets: { completed: 2, total: 5 },
+        coordinator: 'interrupted',
+        hasAction: false
+      }
+    ],
+    waiting: {
+      items: [
+        {
+          number: 33,
+          title: '支持 IPv6 出口',
+          triage: false,
+          waitingOn: [31]
+        },
+        {
+          number: 34,
+          title: '转发规则导入导出',
+          triage: true,
+          waitingOn: [31, 32]
+        },
+        {
+          number: 35,
+          title: '重放失败请求',
+          triage: false,
+          waitingOn: [32]
+        }
+      ],
+      more: 2,
+      error: null
+    }
+  })
+  const alpha: ProjectSection = {
+    projectId: 'p-alpha',
+    name: 'alpha-repo',
+    path: '/repos/alpha-repo',
+    mainWorkspaceId: 'ws-alpha-main',
+    flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8' },
+    activeCount: 3,
+    error: null,
+    model: alphaModel
+  }
+  const proxy: ProjectSection = {
+    projectId: 'p-proxy',
+    name: 'proxy-hub',
+    path: '/repos/proxy-hub',
+    mainWorkspaceId: 'ws-proxy-main',
+    flowWorkspaces: {},
+    activeCount: 1,
+    error: null,
+    model: proxyModel
+  }
+  return {
+    refreshedAt: REFRESHED_AT,
+    refreshing: false,
+    error: null,
+    flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
+    totals: { projects: 2, actions: 2, running: 3 },
+    projects: [alpha, proxy]
+  }
+}
+
+export function emptySnapshot(): FlowPanelSnapshot {
+  return {
+    refreshedAt: REFRESHED_AT,
+    refreshing: false,
+    error: null,
+    flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
+    totals: { projects: 0, actions: 0, running: 0 },
+    projects: []
+  }
+}
+
+export function flowctlMissingSnapshot(): FlowPanelSnapshot {
+  return {
+    refreshedAt: null,
+    refreshing: false,
+    error: { kind: 'flowctl_missing', message: '无法读取 /Users/demo/.claude/skills/flow/flowctl.mjs' },
+    flowctlPath: '~/.claude/skills/flow/flowctl.mjs',
+    totals: { projects: 0, actions: 0, running: 0 },
+    projects: []
+  }
+}
+
+export function repoFailedSnapshot(): FlowPanelSnapshot {
+  const base = normalSnapshot()
+  const failed: ProjectSection = {
+    projectId: 'p-proxy',
+    name: 'proxy-hub',
+    path: '/repos/proxy-hub',
+    mainWorkspaceId: null,
+    flowWorkspaces: {},
+    activeCount: 0,
+    error: 'gh 请求超时',
+    model: null
+  }
+  return {
+    ...base,
+    totals: { projects: 2, actions: 2, running: 2 },
+    projects: [base.projects[0] as ProjectSection, failed]
+  }
+}
+
+export function projectListFailedSnapshot(): FlowPanelSnapshot {
+  return {
+    refreshedAt: REFRESHED_AT,
+    refreshing: false,
+    error: { kind: 'project_list_failed', message: 'host unavailable' },
+    flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
+    totals: { projects: 0, actions: 0, running: 0 },
+    projects: []
+  }
+}
