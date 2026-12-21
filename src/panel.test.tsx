@@ -134,7 +134,7 @@ test('renders three unclaimed and waiting rows, then an “另有 N 个…” li
 test('shows the mergeFirst hint and renders unclaimed rows without commands', async () => {
   const snapshot = normalSnapshot()
   const alpha = snapshot.projects[0]
-  if (alpha?.model === undefined) throw new Error('missing alpha model')
+  if (alpha?.model == null) throw new Error('missing alpha model')
   alpha.model.unclaimed.mergeFirst = [82, 91]
   alpha.model.unclaimed.items = [
     {

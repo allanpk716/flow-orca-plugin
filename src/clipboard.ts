@@ -23,6 +23,6 @@ export function copyText(text: string): Promise<void> {
       }
     })
     child.stdin.on('error', fail)
-    child.stdin.end(text, 'utf8')
+    child.stdin.end(text)
   })
 }

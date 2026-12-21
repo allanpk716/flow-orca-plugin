@@ -36,6 +36,11 @@
         "action": "sidebar.right.toggle"
       }
     ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "settings": [
       {
         "key": "flowctlPath",
