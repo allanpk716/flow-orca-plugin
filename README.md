@@ -9,6 +9,10 @@ Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定
 
 ## 安装
 
+**给 agent 的逐步安装指南（含 Windows）见 [`docs/INSTALL.md`](docs/INSTALL.md)。** 平台支持：
+macOS 可以完整使用。Windows 桌面版能装，也能显示**注册在 Windows 本机**的项目（2026-12-21
+在 NUC10、train3060 实测通过），但「复制」按钮不可用。在 WSL2 host 里跑的 Flow，v0.1 看不到。
+
 正式安装（发布后可用）：
 
 ```sh
