@@ -40,6 +40,7 @@ import {
   listWslEnvironments as defaultListWslEnvironments,
   listWslRepositories as defaultListWslRepositories,
   listWslWorktrees as defaultListWslWorktrees,
+  conciseError,
   mapWslWorkspaces,
   runWslStatusModel as defaultRunWslStatusModel,
   wslProjectRecords,
@@ -367,7 +368,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
                 message:
                   code === 'remote_runtime_unavailable'
                     ? '未连接：在 Orca 里连接该 WSL host 后自动恢复'
-                    : `读取项目失败：${errorMessage(error)}`
+                    : `读取项目失败：${conciseError(errorMessage(error))}`
               })
               wslWorkflowVersions.delete(environment.hostId)
               continue
@@ -392,7 +393,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
               hostErrors.push({
                 hostId: environment.hostId,
                 hostLabel: environment.hostLabel,
-                message: `读取 worktree 列表失败：${errorMessage(error)}`
+                message: `读取 worktree 列表失败：${conciseError(errorMessage(error))}`
               })
               worktrees = []
             }
@@ -404,7 +405,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
           hostErrors.push({
             hostId: 'wsl',
             hostLabel: 'WSL',
-            message: `读取 environment 列表失败：${errorMessage(error)}`
+            message: `读取 environment 列表失败：${conciseError(errorMessage(error))}`
           })
         }
       } else {

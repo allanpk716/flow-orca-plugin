@@ -3,6 +3,7 @@ import type { ProjectRecord, WorkspaceRecord } from './aggregate'
 import {
   mapWslWorkspaces,
   parseWslEnvironments,
+  conciseError,
   parseWslStatusOutput,
   wslStatusScript
 } from './wsl'
@@ -64,6 +65,12 @@ test('parses status JSON and separates the flowctl version', () => {
   assert.deepEqual(result.model, model)
   assert.equal(result.flowctlVersion, 'orca-workflow v1.3.0 (abc1234)')
   assert.equal('flowctlVersion' in result.model, false)
+
+  // A login profile may print before flowctl's indented JSON; that prefix is skipped.
+  const noisy = parseWslStatusOutput(
+    `Welcome to Ubuntu\n${JSON.stringify({ ...model, flowctlVersion: 'v' }, null, 2)}\n`
+  )
+  assert.deepEqual(noisy.model, model)
 })
 
 test('maps WSL worktree paths to qualified project ids and short branches', () => {
@@ -118,4 +125,16 @@ test('maps WSL worktree paths to qualified project ids and short branches', () =
   assert.equal(mapped[1]?.branch, 'master')
   assert.equal(mapped[2]?.projectId, project.projectId)
   assert.equal(mapped[2]?.branch, 'flow-11')
+})
+
+test('shortens stack traces to the Error line', () => {
+  const stack = [
+    'node:internal/modules/cjs/loader:1587',
+    '  throw err;',
+    '  ^',
+    "Error: Cannot find module 'C:\\orca\\host'",
+    '    at Module._resolveFilename (node:internal/modules/cjs/loader:1584:15)'
+  ].join('\n')
+  assert.equal(conciseError(stack), "Error: Cannot find module 'C:\\orca\\host'")
+  assert.equal(conciseError('GitHub cooldown until=1798000000'), 'GitHub cooldown until=1798000000')
 })
