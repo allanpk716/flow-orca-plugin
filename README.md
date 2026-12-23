@@ -4,16 +4,19 @@ orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里只读查
 状态（需要你处理 / 运行中 / 未接手 / 等待中），点击项目分节和 Flow 卡片直接跳转到对应
 Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定稿，见 `mock/`。
 
-状态：v0.3.0 已发布（tag `v0.3.0`）。相对 v0.2.0：面板底部显示 Flow 插件版本与本机
-orca-workflow（flowctl）版本（#116）。v0.2.0 相对 v0.1.0：面板排版改进（Flow 信息不换行、
+状态：v0.4.0。相对 v0.3.0：Windows 面板可显示已连接 WSL2 environment 里的 git 项目，
+本机 flowctl 缺失时不再影响 WSL 项目，复制命令适配 Windows/Linux；Windows WSL 支持
+待真机验收。v0.3.0：面板底部显示 Flow 插件版本与本机 orca-workflow（flowctl）版本
+（#116）。v0.2.0 相对 v0.1.0：面板排版改进（Flow 信息不换行、
 分节分隔线，#113）、遵守 GitHub 限流冷却与自适应节流、statusModel 调用传入仓库路径作为
 cwd。
 
 ## 安装
 
 **给 agent 的逐步安装指南（含 Windows）见 [`docs/INSTALL.md`](docs/INSTALL.md)。** 平台支持：
-macOS 可以完整使用。Windows 桌面版能装，也能显示**注册在 Windows 本机**的项目（2026-12-21
-在 NUC10、train3060 实测通过），但「复制」按钮不可用。在 WSL2 host 里跑的 Flow，v0.1 看不到。
+macOS 可以完整使用。Windows 桌面版能显示**注册在 Windows 本机**的项目和已连接 WSL2
+environment 里的 git 项目（WSL 支持待真机验收）；「复制」按钮使用 `clip.exe`。Linux 桌面版
+会尝试 `wl-copy` 和 `xclip`。
 
 正式安装（发布后可用）：
 
@@ -36,6 +39,8 @@ orca plugin install /path/to/flow-orca-plugin
 插件设置里的 `flowctlPath` 留空时，默认使用
 `~/.claude/skills/flow/flowctl.mjs`；也可以填写 orca-workflow 的
 `skills/flow/flowctl.mjs` 实际路径。
+WSL 项目不需要 Windows 侧 flowctl；插件设置里的 `wslFlowctlPath` 留空时，默认在每个
+WSL 发行版里使用 `~/.claude/skills/flow/flowctl.mjs`。
 
 ## 与 orca-workflow 的关系
 
@@ -46,8 +51,10 @@ orca plugin install /path/to/flow-orca-plugin
   并继续展示本地快照数据。`agent.status.changed` 触发的单仓库刷新至少间隔 15 秒。
 - **终端 Watch 不受影响**：`/flow watch` 照常可用。手机版 Orca 不支持插件面板，在手机
   上请继续用终端 Watch 看进度。
-- 第一版只覆盖本机（local host）注册且未隐藏的 git 项目；远程主机上的仓库后续再支持。
-- 命令复制目前只保证 macOS（`pbcopy`）；失败时通知里会带命令原文。
+- Windows 覆盖本机（local host）注册且未隐藏的 git 项目，以及 Orca 已连接 WSL2
+  environment 里的 git 项目；其他远程主机上的仓库后续再支持。
+- 命令复制支持 macOS（`pbcopy`）、Windows（`clip.exe`）和 Linux（`wl-copy` /
+  `xclip -selection clipboard`）；失败时通知里会带命令原文。
 
 ## 开发
 
@@ -64,7 +71,7 @@ orca plugin check . --json
 
 ## 截图
 
-四个 deterministic 场景：
+六个 deterministic 场景：
 
 ```sh
 orca plugin shot . --scenario normal --panel flow --width 420
@@ -72,6 +79,7 @@ orca plugin shot . --scenario empty --panel flow --width 420
 orca plugin shot . --scenario flowctl-missing --panel flow --width 420
 orca plugin shot . --scenario repo-failed --panel flow --width 420
 orca plugin shot . --scenario github-cooldown --panel flow --width 420
+orca plugin shot . --scenario wsl --panel flow --width 420
 ```
 
 安装后的真机面板和状态栏：

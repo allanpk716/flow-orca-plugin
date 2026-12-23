@@ -7,7 +7,8 @@ import {
   flowctlMissingSnapshot,
   githubCooldownSnapshot,
   normalSnapshot,
-  repoFailedSnapshot
+  repoFailedSnapshot,
+  wslSnapshot
 } from './fixtures'
 
 export default defineCheck({
@@ -36,6 +37,12 @@ export default defineCheck({
   'github-cooldown': {
     requests: {
       'flow.getState': () => githubCooldownSnapshot(),
+      'flow.open': () => ({ opened: true })
+    }
+  },
+  wsl: {
+    requests: {
+      'flow.getState': () => wslSnapshot(),
       'flow.open': () => ({ opened: true })
     }
   }

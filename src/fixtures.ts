@@ -20,6 +20,7 @@ export const GITHUB_DATA_GENERATED_AT = REFRESHED_AT - 2 * 60_000
 export const GITHUB_COOLDOWN_UNTIL = REFRESHED_AT + 10 * 60_000
 export const GITHUB_THROTTLE_RESET_AT = REFRESHED_AT + 30 * 60_000
 export const KNOWN_WORKFLOW_VERSION = 'orca-workflow v1.3.0-12-g298a749 (298a749)'
+export const WSL_WORKFLOW_VERSION = 'orca-workflow v1.3.0-15-gabcdef1 (abcdef1)'
 
 function versions(known: boolean): FlowPanelSnapshot['versions'] {
   return {
@@ -187,6 +188,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     projectId: 'p-alpha',
     name: 'alpha-repo',
     path: '/repos/alpha-repo',
+    hostLabel: null,
+    distro: null,
     mainWorkspaceId: 'ws-alpha-main',
     flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8', '15': 'ws-alpha-flow-15' },
     activeCount: 5,
@@ -198,6 +201,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     projectId: 'p-proxy',
     name: 'proxy-hub',
     path: '/repos/proxy-hub',
+    hostLabel: null,
+    distro: null,
     mainWorkspaceId: 'ws-proxy-main',
     flowWorkspaces: {},
     activeCount: 1,
@@ -213,6 +218,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     totals: { projects: 2, actions: 3, running: 4 },
     github: { cooldownUntil: null, throttle: null },
     versions: versions(true),
+    wslWorkflows: [],
+    hostErrors: [],
     projects: [alpha, proxy]
   }
 }
@@ -226,6 +233,8 @@ export function emptySnapshot(): FlowPanelSnapshot {
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
     versions: versions(true),
+    wslWorkflows: [],
+    hostErrors: [],
     projects: []
   }
 }
@@ -239,6 +248,8 @@ export function flowctlMissingSnapshot(): FlowPanelSnapshot {
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
     versions: versions(false),
+    wslWorkflows: [],
+    hostErrors: [],
     projects: []
   }
 }
@@ -249,6 +260,8 @@ export function repoFailedSnapshot(): FlowPanelSnapshot {
     projectId: 'p-proxy',
     name: 'proxy-hub',
     path: '/repos/proxy-hub',
+    hostLabel: null,
+    distro: null,
     mainWorkspaceId: null,
     flowWorkspaces: {},
     activeCount: 0,
@@ -306,6 +319,58 @@ export function projectListFailedSnapshot(): FlowPanelSnapshot {
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
     versions: versions(true),
+    wslWorkflows: [],
+    hostErrors: [],
     projects: []
+  }
+}
+
+export function wslSnapshot(): FlowPanelSnapshot {
+  const base = normalSnapshot()
+  const wslModel = statusModelFixture({
+    running: [
+      {
+        flowId: 11,
+        title: '修正 WSL 示例仓库构建',
+        kind: 'fix',
+        stage: 'review',
+        stageStartedAt: REFRESHED_AT - 3 * 60_000,
+        tickets: { completed: 2, total: 3 },
+        coordinator: 'online',
+        hasAction: false
+      }
+    ]
+  })
+  const wsl: ProjectSection = {
+    projectId: 'wsl:ubuntu-24.04|repo-wsl29',
+    name: 'flow-toy-wsl29',
+    path: '/home/allan716/flow-toy-wsl29',
+    hostLabel: 'Ubuntu-24.04 (WSL)',
+    distro: 'Ubuntu-24.04',
+    mainWorkspaceId: 'ws-wsl29-main',
+    flowWorkspaces: { '11': 'ws-wsl29-flow-11' },
+    activeCount: 1,
+    error: null,
+    model: wslModel,
+    dataGeneratedAt: null
+  }
+  return {
+    ...base,
+    totals: { projects: 3, actions: 3, running: 5 },
+    wslWorkflows: [
+      {
+        hostId: 'wsl:ubuntu-24.04',
+        hostLabel: 'Ubuntu-24.04 (WSL)',
+        workflow: WSL_WORKFLOW_VERSION
+      }
+    ],
+    hostErrors: [
+      {
+        hostId: 'wsl:ubuntu-24.04-2',
+        hostLabel: 'Ubuntu-24.04-2 (WSL)',
+        message: '未连接：在 Orca 里连接该 WSL host 后自动恢复'
+      }
+    ],
+    projects: [base.projects[0] as ProjectSection, wsl, base.projects[1] as ProjectSection]
   }
 }

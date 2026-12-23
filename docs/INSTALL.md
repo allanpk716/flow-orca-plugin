@@ -9,17 +9,18 @@
 
 ## 0. 先判断这台机器能不能用
 
-插件只在 **Orca 桌面版**里运行，只读取**本机（local host）注册**的 git 项目。
+插件只在 **Orca 桌面版**里运行，读取**注册在 Windows 本机**的 git 项目；Windows 上还会读取
+**已连接 WSL2 environment** 里的 git 项目。
 
 | 机器形态 | 能否安装 | 面板能否看到 Flow |
 |---|---|---|
 | macOS，Orca 桌面版 | 能 | 能（原始开发与验收平台） |
-| Windows，Orca 桌面版，项目注册在 Windows 本机（路径形如 `C:\...`） | 能 | 能；「复制」按钮不可用，见第 7 节 |
-| Windows，Flow 项目在 WSL2 host 里（orca-workflow 在 Windows 上的官方用法） | 能（装在 Windows 桌面版上） | **不能**：WSL host 上的项目会被插件过滤掉；插件也无法装进 WSL host（runtime 返回 `Plugin service is not available on this runtime`） |
+| Windows，Orca 桌面版，项目注册在 Windows 本机（路径形如 `C:\...`） | 能 | 能；「复制」按钮使用 `clip.exe` |
+| Windows，Flow 项目在 WSL2 host 里（orca-workflow 在 Windows 上的官方用法） | 能（装在 Windows 桌面版上） | 能：面板显示各 WSL environment 的项目；未连接的 environment 显示分节级提示。此路径待真机验收 |
 | 只有 headless `orca serve`（无桌面版） | 不能 | — |
 
-如果用户的 Flow 都在 WSL2 里，v0.1 装上也看不到数据。请如实告诉用户，并让他们继续用终端
-`/flow watch`（在 codex 里是 `$flow watch`）。
+如果用户的 Flow 都在 WSL2 里，不需要在 Windows 侧放 flowctl.mjs；按第 1 节在 WSL 里安装
+orca-workflow 即可。
 
 判断项目注册在哪：运行 `orca repo list --json`，列出的 `path` 是 Windows 路径（`C:/...` 或
 `C:\...`）的就是本机项目。WSL 里的项目不会出现在这个列表里。
@@ -34,7 +35,8 @@
 | `orca plugin list --json` | `ok: true` | 返回插件系统关闭时，运行 `orca plugin system on` |
 | `git --version` | 打印版本 | 安装 Git（Windows 装 Git for Windows） |
 | `gh auth status` | 已登录 github.com | `gh auth login`，然后 `gh auth setup-git` |
-| flowctl.mjs 存在（见下） | `node <路径> version` 打印 `orca-workflow v…` | 按下方「放置 flowctl.mjs」处理 |
+| Windows 本机 flowctl.mjs 存在（见下；只有本机项目需要） | `node <路径> version` 打印 `orca-workflow v…` | 本机项目显示「未找到 orca-workflow」；如果没有任何 WSL 项目，整面板显示该引导 |
+| WSL flowctl.mjs 存在（WSL 项目需要） | 在 WSL 里 `node ~/.claude/skills/flow/flowctl.mjs version` 打印 `orca-workflow v…` | 在 WSL 里按 orca-workflow README 运行 `./install.sh`，或在插件设置里填 `wslFlowctlPath` |
 
 **PATH 注意**：插件 worker 继承 Orca 桌面版**启动时**的 PATH，并从中调用 `gh`、`git`、`orca`。
 如果是在 Orca 启动之后才装的 `gh`/`git`，必须完全退出并重开 Orca。
@@ -64,6 +66,10 @@ node "%USERPROFILE%\.claude\skills\flow\flowctl.mjs" version
 Windows 原生 Claude Code 里。orca-workflow 不支持原生 Windows 运行 `/flow`，请告诉用户只把它当
 数据源，不要在原生 Windows 里执行 `/flow`。不想要这个副作用，就把 flowctl.mjs 放到别处，再到
 Orca 插件设置里填 `flowctlPath`（只能在 GUI 里改，没有 CLI，见第 5 节）。
+
+WSL 用户不需要执行上面的 Windows junction 步骤。进入对应发行版，在 orca-workflow 仓库根目录
+运行 `./install.sh`；install.sh 建立的 `~/.claude/skills/flow/flowctl.mjs` 就是插件的默认
+`wslFlowctlPath`。插件会用 `wsl.exe -d <发行版> --cd <项目路径>` 在 WSL 里执行该文件。
 
 ## 2. 安装
 
@@ -135,6 +141,7 @@ Windows 上解析 JSON 输出的注意事项：
 | 现象 | 含义 | 处理 |
 |---|---|---|
 | `error.kind: "flowctl_missing"` | 找不到或无法 import flowctl.mjs | 回到「放置 flowctl.mjs」，然后按第 5 节触发刷新 |
+| `hostErrors` 里某项为「…未连接：在 Orca 里连接该 WSL host 后自动恢复」 | 对应 WSL environment 未连接 | 在 Orca 里连接该 WSL host；连接后刷新会自动恢复 |
 | 项目 `error` 含 `none of the git remotes … point to a known GitHub host` | 该仓库不在 GitHub 上（例如内网 GitLab） | 可以忽略：Flow 只支持 GitHub 仓库；不想看到它就在 Orca 里隐藏该项目 |
 | 项目 `error: "no git remotes found"` | 本地仓库没配 remote | 同上 |
 | 项目 `error` 含 `gh` 认证错误 | Orca 进程看不到已登录的 gh | 在 Orca 所在系统里运行 `gh auth login`，然后重启 Orca |
@@ -155,6 +162,10 @@ Windows 上解析 JSON 输出的注意事项：
 `flowctlPath` 设置：在 Orca 的插件设置里找「Flow 进度」→「flowctl.mjs 路径」，填绝对路径。
 留空时使用上面的默认位置。CLI 目前没有修改插件设置的命令。
 
+`wslFlowctlPath` 设置：在 Orca 的插件设置里找「Flow 进度」→「WSL 里 flowctl.mjs 路径」。
+留空时，每个 WSL 发行版都使用 `~/.claude/skills/flow/flowctl.mjs`；填写时使用 WSL 里的
+POSIX 绝对路径，`~/` 会按 `$HOME` 展开。该设置对每个发行版生效。
+
 ## 6. 升级与卸载
 
 - 仓库发布 `vX.Y.Z` tag 之前，不带版本的安装会**固定在当时的 commit**。这时
@@ -164,14 +175,10 @@ Windows 上解析 JSON 输出的注意事项：
   `--approve`。
 - 卸载：`orca plugin uninstall allanpk716.flow`。这条命令未在本次评估中实测。
 
-## 7. 已知限制（v0.1，Windows 相关）
+## 7. 已知限制（v0.4，Windows 相关）
 
-- **WSL2 里的 Flow 看不到**：插件只读取 `hostId === "local"` 的项目；WSL host 的 headless runtime
-  不提供插件服务。
-- **「复制」按钮在 Windows 上失败**：复制命令写死了 `pbcopy`。失败时插件会弹出「复制失败」通知，
-  正文附带命令原文，可以手动复制。
+- Windows WSL 支持已实现但待真机验收；验收前不要把「可以看到 WSL Flow」当成已发布结论。
 - 非 GitHub 仓库和没有 remote 的仓库会以「刷新失败」分节出现在面板里，属于噪音，不影响其他项目。
-- 面板提示里显示的路径会混用 `\` 和 `/`（如 `C:\Users\x/.claude/...`），只是显示问题。
 - 面板里出现「#N 已中断 → /flow resume N」：如果这个 Flow 的 coordinator 跑在另一台机器上，本机
   看到的就是「已中断」。这是 statusModel 按本机 Orca 状态给出的判断，不代表 Flow 真的停了。
 

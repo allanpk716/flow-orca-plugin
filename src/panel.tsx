@@ -631,6 +631,11 @@ function ProjectSectionView({ section }: { section: ProjectSection }) {
           wrap
         >
           <Text weight="semibold">{section.name}</Text>
+          {section.hostLabel !== null ? (
+            <Badge key={`host-${section.projectId}`} tone="neutral">
+              {section.hostLabel}
+            </Badge>
+          ) : null}
           <Text muted size="xs">{`${section.activeCount} 活跃`}</Text>
           {section.dataGeneratedAt != null ? (
             <Text muted size="xs">
@@ -704,6 +709,23 @@ function ProjectSections({ current }: { current: FlowPanelSnapshot }) {
   })
 }
 
+function HostErrorNotices({ current }: { current: FlowPanelSnapshot }) {
+  if (current.hostErrors.length === 0) return null
+  return (
+    <Stack gap="sm">
+      {current.hostErrors.map((hostError) => (
+        <Callout
+          key={`host-error-${hostError.hostId}`}
+          tone="warning"
+          icon="warning"
+        >
+          {`${hostError.hostLabel} ${hostError.message}`}
+        </Callout>
+      ))}
+    </Stack>
+  )
+}
+
 function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
   const path = current.flowctlPath ?? '~/.claude/skills/flow/flowctl.mjs'
   return (
@@ -732,6 +754,7 @@ function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
           刷新
         </Button>
       </Row>
+      <HostErrorNotices current={current} />
       <VersionFooter current={current} />
     </Stack>
   )
@@ -739,10 +762,24 @@ function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
 
 function VersionFooter({ current }: { current: FlowPanelSnapshot }) {
   const workflow = current.versions.workflow
+  if (current.wslWorkflows.length === 0) {
+    return (
+      <Text muted size="xs">
+        {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
+      </Text>
+    )
+  }
   return (
-    <Text muted size="xs">
-      {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
-    </Text>
+    <Stack gap="xs">
+      <Text muted size="xs">
+        {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
+      </Text>
+      {current.wslWorkflows.map((entry) => (
+        <Text key={`wsl-version-${entry.hostId}`} muted size="xs">
+          {`${entry.hostLabel} · ${entry.workflow ?? 'orca-workflow 版本未知'}`}
+        </Text>
+      ))}
+    </Stack>
   )
 }
 
@@ -754,6 +791,7 @@ export default function Panel() {
     <Stack gap="md">
       <SummaryBar current={current} />
       <GithubStatusNotice current={current} />
+      <HostErrorNotices current={current} />
       {current.error?.kind === 'project_list_failed' ? (
         <Callout tone="warning" icon="warning">
           <Stack gap="xs">

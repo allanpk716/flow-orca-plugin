@@ -11,7 +11,9 @@ import {
   KNOWN_WORKFLOW_VERSION,
   normalSnapshot,
   projectListFailedSnapshot,
-  repoFailedSnapshot
+  repoFailedSnapshot,
+  WSL_WORKFLOW_VERSION,
+  wslSnapshot
 } from './fixtures'
 import * as panel from './panel'
 import type { FlowPanelSnapshot } from './protocol'
@@ -131,6 +133,27 @@ test('renders Flow groups with their actions and orphan action groups', async ()
   assert.deepEqual(opened, [{ projectId: 'p-alpha', flowId: 7 }])
   await view.press({ testId: 'open-project-p-alpha' })
   assert.deepEqual(opened.at(-1), { projectId: 'p-alpha' })
+  await view.unmount()
+})
+
+test('renders WSL host labels, disconnected notices, and environment versions', async () => {
+  const view = await mount(panel, { host: snapshotHost(wslSnapshot()) })
+
+  assert.ok(view.find({ text: '3 个项目 · 3 件待处理 · 5 个 Flow 运行中' }))
+  assert.ok(view.find({ text: 'Ubuntu-24.04 (WSL)' }))
+  assert.ok(view.find({ text: 'flow-toy-wsl29' }))
+  assert.ok(
+    view.find({
+      text: 'Ubuntu-24.04-2 (WSL) 未连接：在 Orca 里连接该 WSL host 后自动恢复'
+    })
+  )
+  assert.ok(
+    view.find({
+      text: `Ubuntu-24.04 (WSL) · ${WSL_WORKFLOW_VERSION}`
+    })
+  )
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
 

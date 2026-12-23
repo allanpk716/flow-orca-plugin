@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { spawn } from 'node:child_process'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { IoCallOptions, StatusModelFn, StatusIo } from './protocol'
 
@@ -16,7 +17,7 @@ export interface LoadedFlowctl {
 export const DEFAULT_FLOWCTL_PATH = '~/.claude/skills/flow/flowctl.mjs'
 
 function defaultFlowctlLocation(): string {
-  return `${homedir()}/.claude/skills/flow/flowctl.mjs`
+  return join(homedir(), '.claude', 'skills', 'flow', 'flowctl.mjs')
 }
 
 /** Resolves flowctl.mjs, imports it, and extracts `statusModel`. */
@@ -49,14 +50,14 @@ export async function loadStatusModel(flowctlPath: string | null): Promise<Loade
   }
 }
 
-interface CaptureRun {
+export interface CaptureRun {
   stdout: string
   stderr: string
   code: number | null
   error: Error | null
 }
 
-function runProcess(
+export function runProcess(
   file: string,
   args: string[],
   options: {
@@ -160,7 +161,7 @@ function parseResponse(text: string): OrcaResponse | null {
   }
 }
 
-async function callOrca(
+export async function callOrca(
   command: string,
   args: string[],
   options: { cwd: string; timeoutMs: number; env?: Record<string, string | undefined> }

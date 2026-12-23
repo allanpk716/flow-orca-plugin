@@ -1,0 +1,121 @@
+import { assert, test } from 'orca/testing'
+import type { ProjectRecord, WorkspaceRecord } from './aggregate'
+import {
+  mapWslWorkspaces,
+  parseWslEnvironments,
+  parseWslStatusOutput,
+  wslStatusScript
+} from './wsl'
+
+test('parses WSL environments and skips names that do not match their id', () => {
+  const discovery = parseWslEnvironments({
+    hosts: [
+      { kind: 'local', id: 'local', name: 'this machine' },
+      {
+        kind: 'environment',
+        id: 'wsl:Ubuntu-24.04',
+        name: 'Ubuntu-24.04 (WSL)',
+        selector: '--environment "Ubuntu-24.04 (WSL)"'
+      },
+      {
+        kind: 'environment',
+        id: 'wsl:not-ubuntu',
+        name: 'Ubuntu-24.04 (WSL)',
+        selector: '--environment "Ubuntu-24.04 (WSL)"'
+      },
+      { kind: 'environment', id: 'ssh:other', name: 'other' }
+    ]
+  })
+
+  assert.deepEqual(discovery.environments, [
+    {
+      hostId: 'wsl:Ubuntu-24.04',
+      hostLabel: 'Ubuntu-24.04 (WSL)',
+      distro: 'Ubuntu-24.04',
+      selector: '--environment "Ubuntu-24.04 (WSL)"'
+    }
+  ])
+  assert.equal(discovery.diagnostics.length, 1)
+  assert.match(discovery.diagnostics[0] ?? '', /id 不匹配/)
+})
+
+test('builds a safely quoted WSL flowctl script and expands tilde paths', () => {
+  const script = wslStatusScript("~/'quoted path'/flow'ctl.mjs")
+
+  assert.match(script, /\[ -s "\$HOME\/\.nvm\/nvm\.sh" \]/)
+  assert.match(script, /export PATH="\$HOME\/\.orca\/cli\/bin:\$HOME\/\.local\/bin:\$HOME\/\.npm-global\/bin:\$PATH"/)
+  assert.match(script, /flowctl="\$HOME"\/''\\''quoted path'\\''\/flow'\\''ctl\.mjs'/)
+  assert.match(wslStatusScript('/opt/flow/flowctl.mjs'), /flowctl='\/opt\/flow\/flowctl\.mjs'/)
+  assert.match(script, /exec node "\$flowctl" status --json/)
+})
+
+test('parses status JSON and separates the flowctl version', () => {
+  const model = {
+    actions: [],
+    running: [],
+    unclaimed: { items: [], more: 0, mergeFirst: [], error: null },
+    waiting: { items: [], more: 0, error: null },
+    completed: []
+  }
+  const result = parseWslStatusOutput(
+    JSON.stringify({ ...model, flowctlVersion: 'orca-workflow v1.3.0 (abc1234)' })
+  )
+
+  assert.deepEqual(result.model, model)
+  assert.equal(result.flowctlVersion, 'orca-workflow v1.3.0 (abc1234)')
+  assert.equal('flowctlVersion' in result.model, false)
+})
+
+test('maps WSL worktree paths to qualified project ids and short branches', () => {
+  const project: ProjectRecord = {
+    projectId: 'wsl:ubuntu-24.04|repo-1',
+    name: 'repo-1',
+    path: '/home/demo/repo-1',
+    kind: 'git',
+    hostId: 'wsl:ubuntu-24.04',
+    hostLabel: 'Ubuntu-24.04 (WSL)',
+    distro: 'Ubuntu-24.04',
+    hidden: false
+  }
+  const workspaces: WorkspaceRecord[] = [
+    {
+      id: 'ws-local',
+      kind: 'folder',
+      projectId: 'local-project',
+      path: '/home/demo/repo-1',
+      branch: null,
+      hostId: 'local'
+    },
+    {
+      id: 'ws-main',
+      kind: 'worktree',
+      projectId: 'repo-1',
+      path: '/home/demo/repo-1',
+      branch: 'master',
+      hostId: 'wsl:ubuntu-24.04'
+    },
+    {
+      id: 'ws-flow-11',
+      kind: 'worktree',
+      projectId: 'repo-1',
+      path: '/home/demo/workspaces/repo-1/flow-11',
+      branch: 'flow-11',
+      hostId: 'wsl:ubuntu-24.04'
+    }
+  ]
+
+  const mapped = mapWslWorkspaces(workspaces, project, [
+    { repoId: 'repo-1', path: '/home/demo/repo-1', branch: 'refs/heads/master' },
+    {
+      repoId: 'repo-1',
+      path: '/home/demo/workspaces/repo-1/flow-11',
+      branch: 'refs/heads/flow-11'
+    }
+  ])
+
+  assert.equal(mapped[0]?.projectId, 'local-project')
+  assert.equal(mapped[1]?.projectId, project.projectId)
+  assert.equal(mapped[1]?.branch, 'master')
+  assert.equal(mapped[2]?.projectId, project.projectId)
+  assert.equal(mapped[2]?.branch, 'flow-11')
+})
