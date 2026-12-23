@@ -8,6 +8,8 @@ import {
   type MockHost,
   type TestWorker
 } from 'orca/testing'
+import { readFile } from 'node:fs/promises'
+import type { LoadedFlowctl } from './flowctl'
 import type {
   FlowPanelSnapshot,
   ProjectSection,
@@ -16,6 +18,7 @@ import type {
   StatusModelOptions,
   StatusIo
 } from './protocol'
+import { PLUGIN_VERSION } from './version'
 
 interface PostedEvent {
   event: string
@@ -159,6 +162,7 @@ function storedSnapshot(): FlowPanelSnapshot {
     flowctlPath: '/old/flowctl.mjs',
     totals: { projects: 1, actions: 0, running: 1 },
     github: { cooldownUntil: null, throttle: null },
+    versions: { plugin: PLUGIN_VERSION, workflow: null },
     projects: [section]
   }
 }
@@ -238,7 +242,11 @@ interface WorkerHarness {
 
 interface HarnessOptions {
   storage?: Record<string, unknown>
-  loadStatusModel?: () => Promise<{ path: string; statusModel: StatusModelFn }>
+  loadStatusModel?: () => Promise<LoadedFlowctl>
+  /** When set, the default fake loader throws this error instead of returning flowctl. */
+  loadStatusModelError?: () => Error | null
+  /** What flowctl's optional `versionLabel` export answers; the default fake omits it. */
+  versionLabel?: unknown
   copyText?: (text: string) => Promise<void>
   projects?: ProjectRow[]
   projectListResult?: () => { projects: ProjectRow[]; truncated: boolean }
@@ -284,24 +292,29 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
   }
   const loadStatusModel =
     options.loadStatusModel ??
-    (async () => ({
-      path: FLOWCTL_PATH,
-      statusModel: async (io: StatusModelOptions) => {
-        statusModelCalls.push(io)
-        statusModelInFlight++
-        maxStatusModelConcurrency.value = Math.max(maxStatusModelConcurrency.value, statusModelInFlight)
-        try {
-          const projectPath = projectByGh.get(io.gh)
-          const factory = modelsByPath.get(projectPath ?? '')
-          if (factory === undefined) {
-            throw new Error(`unexpected project path ${String(projectPath)}`)
+    (async (): Promise<LoadedFlowctl> => {
+      const failure = options.loadStatusModelError?.()
+      if (failure !== null && failure !== undefined) throw failure
+      return {
+        path: FLOWCTL_PATH,
+        statusModel: async (io: StatusModelOptions) => {
+          statusModelCalls.push(io)
+          statusModelInFlight++
+          maxStatusModelConcurrency.value = Math.max(maxStatusModelConcurrency.value, statusModelInFlight)
+          try {
+            const projectPath = projectByGh.get(io.gh)
+            const factory = modelsByPath.get(projectPath ?? '')
+            if (factory === undefined) {
+              throw new Error(`unexpected project path ${String(projectPath)}`)
+            }
+            return await factory()
+          } finally {
+            statusModelInFlight--
           }
-          return await factory()
-        } finally {
-          statusModelInFlight--
+        },
+        versionLabel: options.versionLabel
         }
-      }
-    }))
+    })
   const timers: FakeTimer[] = []
   const currentTime = { value: 2_000 }
   main.setFlowWorkerDepsForTests({
@@ -486,6 +499,126 @@ test('replays the stored snapshot, then publishes the fresh aggregate', async ()
   await worker.deactivate()
 })
 
+test('replays a stored snapshot from an older plugin with the current plugin version', async () => {
+  const stored = storedSnapshot()
+  stored.versions = { plugin: '0.1.0', workflow: 'orca-workflow v1.2.0 (0123456)' }
+  const { worker } = await mountFlowWorker({ storage: { 'flow.lastSnapshot': stored } })
+
+  const replayed = postedSnapshots(worker)[0]
+  assert.equal(replayed?.versions.plugin, PLUGIN_VERSION)
+  // The workflow version is the last one read, so the replay keeps it as-is.
+  assert.equal(replayed?.versions.workflow, 'orca-workflow v1.2.0 (0123456)')
+  await worker.deactivate()
+})
+
+test('publishes the plugin and workflow versions from flowctl', async () => {
+  const { worker } = await mountFlowWorker({
+    versionLabel: async () => 'orca-workflow v1.3.0-12-g298a749 (298a749)'
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.deepEqual(fresh.versions, {
+    plugin: PLUGIN_VERSION,
+    workflow: 'orca-workflow v1.3.0-12-g298a749 (298a749)'
+  })
+  await worker.deactivate()
+})
+
+test('treats unusable workflow version labels as unknown without breaking statusModel', async () => {
+  const cases: [name: string, versionLabel: unknown][] = [
+    ['not exported', undefined],
+    ['not a function', 'orca-workflow v1.0.0'],
+    ['throws', () => { throw new Error('git missing') }],
+    ['empty string', () => ''],
+    ['not a string', () => 42],
+    ["orca-workflow unknown", () => 'orca-workflow unknown']
+  ]
+
+  for (const [name, versionLabel] of cases) {
+    const { worker, statusModelCalls } = await mountFlowWorker({ versionLabel })
+    const fresh = postedSnapshots(worker)[0]
+    assert.equal(fresh.error, null, name)
+    assert.deepEqual(fresh.versions, { plugin: PLUGIN_VERSION, workflow: null }, name)
+    assert.equal(statusModelCalls.length, 2, name)
+    await worker.deactivate()
+  }
+})
+
+test('re-reads the workflow version on every full refresh', async () => {
+  let label = 'orca-workflow v1.3.0-12-g298a749 (298a749)'
+  const { worker } = await mountFlowWorker({
+    versionLabel: () => label
+  })
+  assert.equal(postedSnapshots(worker)[0]?.versions.workflow, label)
+
+  label = 'orca-workflow v1.4.0 (abcdef1)'
+  await worker.request('flow.refresh')
+  await until(() => postedSnapshots(worker).length >= 2)
+  assert.equal(postedSnapshots(worker).at(-1)?.versions.workflow, 'orca-workflow v1.4.0 (abcdef1)')
+  await worker.deactivate()
+})
+
+test('re-reads the workflow version after a partial refresh recovers from a failed flowctl load', async () => {
+  const loaderFailure: { error: Error | null } = { error: null }
+  const { worker, timers, currentTime, ioPaths } = await mountFlowWorker({
+    versionLabel: () => 'orca-workflow v1.3.0-12-g298a749 (298a749)',
+    loadStatusModelError: () => loaderFailure.error
+  })
+  assert.equal(postedSnapshots(worker)[0]?.versions.workflow, 'orca-workflow v1.3.0-12-g298a749 (298a749)')
+
+  loaderFailure.error = new Error('import failed: flowctl being replaced')
+  currentTime.value = 62_000
+  timers[0]?.callback()
+  await until(() => postedSnapshots(worker).length >= 2)
+  const failed = postedSnapshots(worker)[1]
+  assert.deepEqual(failed?.error, {
+    kind: 'flowctl_missing',
+    message: 'import failed: flowctl being replaced'
+  })
+  assert.equal(failed?.versions.workflow, null)
+
+  loaderFailure.error = null
+  await until(() => timers.length === 1)
+  currentTime.value = 122_000
+  timers[0]?.callback()
+  await until(() => postedSnapshots(worker).length >= 3)
+  const recovered = postedSnapshots(worker)[2]
+  assert.equal(recovered?.error, null)
+  assert.equal(recovered?.versions.workflow, 'orca-workflow v1.3.0-12-g298a749 (298a749)')
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/alpha-repo'])
+  await worker.deactivate()
+})
+
+test('keeps the snapshot plugin version aligned with the manifest', async () => {
+  const { worker } = await mountFlowWorker()
+  const manifest = JSON.parse(
+    await readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8')
+  ) as { version?: unknown }
+
+  assert.equal(typeof manifest.version, 'string')
+  const fresh = postedSnapshots(worker)[0]
+  assert.equal(fresh.versions?.plugin, manifest.version)
+  await worker.deactivate()
+})
+
+test('answers the initial snapshot with the plugin version and an unknown workflow', async () => {
+  const deferred = deferredModel()
+  const { worker } = await mountFlowWorker({
+    modelsByPath: new Map<string, () => StatusModel | Promise<StatusModel>>([
+      ['/repos/alpha-repo', () => deferred.promise],
+      ['/repos/beta-repo', emptyModel]
+    ]),
+    waitForInitialRefresh: false
+  })
+
+  const initial = (await worker.request('flow.getState')) as FlowPanelSnapshot
+  assert.deepEqual(initial.versions, { plugin: PLUGIN_VERSION, workflow: null })
+
+  deferred.resolve(activeModel())
+  await until(() => postedSnapshots(worker).some((snapshot) => snapshot.error === null))
+  await worker.deactivate()
+})
+
 test('only counts local git projects and calls statusModel per project with cleanup:false', async () => {
   const { worker, statusModelCalls, ioPaths } = await mountFlowWorker()
 
@@ -519,6 +652,7 @@ test('reports flowctl_missing with the attempted path when the loader fails', as
     host.calls.some((call) => call.method === 'project.list'),
     false
   )
+  assert.deepEqual(fresh.versions, { plugin: PLUGIN_VERSION, workflow: null })
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

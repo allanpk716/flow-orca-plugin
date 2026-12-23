@@ -732,7 +732,17 @@ function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
           刷新
         </Button>
       </Row>
+      <VersionFooter current={current} />
     </Stack>
+  )
+}
+
+function VersionFooter({ current }: { current: FlowPanelSnapshot }) {
+  const workflow = current.versions.workflow
+  return (
+    <Text muted size="xs">
+      {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
+    </Text>
   )
 }
 
@@ -759,6 +769,7 @@ export default function Panel() {
       ) : (
         <ProjectSections current={current} />
       )}
+      <VersionFooter current={current} />
     </Stack>
   )
 }

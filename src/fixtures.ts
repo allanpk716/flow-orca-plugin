@@ -1,4 +1,5 @@
 import type { FlowPanelSnapshot, ProjectSection, StatusModel } from './protocol'
+import { PLUGIN_VERSION } from './version'
 
 function statusModelFixture(overrides?: Partial<StatusModel>): StatusModel {
   return {
@@ -18,6 +19,14 @@ const REFRESHED_AT = 1_766_000_000_000
 export const GITHUB_DATA_GENERATED_AT = REFRESHED_AT - 2 * 60_000
 export const GITHUB_COOLDOWN_UNTIL = REFRESHED_AT + 10 * 60_000
 export const GITHUB_THROTTLE_RESET_AT = REFRESHED_AT + 30 * 60_000
+export const KNOWN_WORKFLOW_VERSION = 'orca-workflow v1.3.0-12-g298a749 (298a749)'
+
+function versions(known: boolean): FlowPanelSnapshot['versions'] {
+  return {
+    plugin: PLUGIN_VERSION,
+    workflow: known ? KNOWN_WORKFLOW_VERSION : null
+  }
+}
 
 export function normalSnapshot(): FlowPanelSnapshot {
   const alphaModel = statusModelFixture({
@@ -203,6 +212,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 2, actions: 3, running: 4 },
     github: { cooldownUntil: null, throttle: null },
+    versions: versions(true),
     projects: [alpha, proxy]
   }
 }
@@ -215,6 +225,7 @@ export function emptySnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
+    versions: versions(true),
     projects: []
   }
 }
@@ -227,6 +238,7 @@ export function flowctlMissingSnapshot(): FlowPanelSnapshot {
     flowctlPath: '~/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
+    versions: versions(false),
     projects: []
   }
 }
@@ -293,6 +305,7 @@ export function projectListFailedSnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
+    versions: versions(true),
     projects: []
   }
 }

@@ -8,12 +8,17 @@ import {
   GITHUB_COOLDOWN_UNTIL,
   GITHUB_DATA_GENERATED_AT,
   GITHUB_THROTTLE_RESET_AT,
+  KNOWN_WORKFLOW_VERSION,
   normalSnapshot,
   projectListFailedSnapshot,
   repoFailedSnapshot
 } from './fixtures'
 import * as panel from './panel'
 import type { FlowPanelSnapshot } from './protocol'
+import { PLUGIN_VERSION } from './version'
+
+const knownFooterText = `Flow 插件 v${PLUGIN_VERSION} · ${KNOWN_WORKFLOW_VERSION}`
+const unknownFooterText = `Flow 插件 v${PLUGIN_VERSION} · orca-workflow 版本未知`
 
 function snapshotHost(snapshot: FlowPanelSnapshot, requests: Record<string, unknown> = {}) {
   return mockHost({
@@ -182,6 +187,41 @@ test('renders the Flow number and its long title as one wrapping unit', async ()
     '#15 面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔，内容容易混着看'
   assert.ok(view.find({ type: 'Text', text: expected }))
   assert.equal(view.find({ type: 'Text', text: '#15' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders the version footer at the bottom of the panel', async () => {
+  const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
+
+  const footer = view.find({ type: 'Text', text: knownFooterText })
+  if (footer == null) throw new Error('missing version footer')
+  assert.equal(footer.props.muted, true)
+  assert.equal(footer.props.size, 'xs')
+  assert.equal(view.find({ role: 'button', text: knownFooterText }), null)
+
+  const tree = view.tree()
+  if (typeof tree === 'string' || tree === null) throw new Error('missing panel tree')
+  const children = tree.children ?? []
+  const last = children[children.length - 1]
+  if (last === undefined || typeof last === 'string') throw new Error('missing footer node')
+  assert.equal(last.type, 'Text')
+  assert.equal(last.props?.muted, true)
+  assert.equal(last.props?.size, 'xs')
+  assert.deepEqual(last.children, [knownFooterText])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders the unknown workflow footer when the version is unavailable', async () => {
+  const snapshot = normalSnapshot()
+  snapshot.versions = { ...snapshot.versions, workflow: null }
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+
+  assert.ok(view.find({ type: 'Text', text: unknownFooterText }))
+  assert.equal(view.find({ text: knownFooterText }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -437,6 +477,7 @@ test('shows the empty state when no project is active', async () => {
   const view = await mount(panel, { host: snapshotHost(emptySnapshot()) })
   assert.ok(view.find({ text: '没有进行中的 Flow' }))
   assert.equal(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }), null)
+  assert.ok(view.find({ text: knownFooterText }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -448,6 +489,7 @@ test('shows the GitHub cooldown banner and cached data generation time', async (
   assert.ok(view.find({ text: `GitHub 限流冷却中，${clockText(GITHUB_COOLDOWN_UNTIL)} 恢复` }))
   assert.ok(view.find({ text: `数据生成于 ${clockText(GITHUB_DATA_GENERATED_AT)}` }))
   assert.equal(view.find({ text: 'GitHub 额度偏低' }), null)
+  assert.ok(view.find({ text: knownFooterText }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -470,12 +512,14 @@ test('shows the GitHub throttle notice when there is no cooldown', async () => {
 test('parses legacy snapshots without GitHub metadata', () => {
   const legacy = normalSnapshot() as unknown as Record<string, unknown>
   delete legacy.github
+  delete legacy.versions
   const projects = legacy.projects as Record<string, unknown>[]
   for (const section of projects) delete section.dataGeneratedAt
 
   const parsed = parseSnapshot(legacy)
   if (parsed === null) throw new Error('legacy snapshot should parse')
   assert.deepEqual(parsed.github, { cooldownUntil: null, throttle: null })
+  assert.deepEqual(parsed.versions, { plugin: PLUGIN_VERSION, workflow: null })
   assert.equal(parsed.projects[0]?.dataGeneratedAt, null)
 })
 
@@ -483,6 +527,7 @@ test('shows the flowctl missing error with the path', async () => {
   const view = await mount(panel, { host: snapshotHost(flowctlMissingSnapshot()) })
   assert.ok(view.find({ text: '未找到 orca-workflow（flowctl.mjs）：~/.claude/skills/flow/flowctl.mjs' }))
   assert.equal(view.find({ text: '没有进行中的 Flow' }), null)
+  assert.ok(view.find({ text: unknownFooterText }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -491,6 +536,7 @@ test('shows the flowctl missing error with the path', async () => {
 test('shows the project list failure', async () => {
   const view = await mount(panel, { host: snapshotHost(projectListFailedSnapshot()) })
   assert.ok(view.find({ text: '读取项目列表失败：host unavailable' }))
+  assert.ok(view.find({ text: knownFooterText }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()

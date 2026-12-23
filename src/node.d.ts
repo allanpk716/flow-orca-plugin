@@ -27,6 +27,7 @@ declare module 'node:child_process' {
 }
 
 declare module 'node:fs/promises' {
+  export function readFile(path: string | URL, encoding: 'utf8'): Promise<string>
   export function stat(path: string): Promise<{ isFile(): boolean; mtimeMs: number }>
   export function realpath(path: string): Promise<string>
   export function mkdtemp(prefix: string): Promise<string>

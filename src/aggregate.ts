@@ -4,8 +4,10 @@ import type {
   GithubThrottle,
   PanelErrorKind,
   ProjectSection,
+  SnapshotVersions,
   StatusModel
 } from './protocol'
+import { PLUGIN_VERSION } from './version'
 
 export interface ProjectRecord {
   projectId: string
@@ -41,6 +43,7 @@ export interface AggregateOptions {
   refreshedAt: number
   error: { kind: PanelErrorKind; message: string } | null
   flowctlPath: string | null
+  versions: SnapshotVersions
   projects: ProjectRefreshInput[]
   workspaces: WorkspaceRecord[]
   /** The previous snapshot's sections, for keeping the last model on failure. */
@@ -181,6 +184,7 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
     error: options.error,
     flowctlPath: options.flowctlPath,
     totals,
+    versions: options.versions,
     github: summarizeGithub(options.projects, options.refreshedAt),
     projects: sections
   }
@@ -217,6 +221,25 @@ function parseGithubStatus(value: unknown): GithubStatus {
   return { cooldownUntil, throttle: parseGithubThrottle(value.throttle) }
 }
 
+function parseVersions(value: unknown): SnapshotVersions | null {
+  if (value === null || value === undefined) {
+    // Snapshots stored by older plugin versions predate the footer contract.
+    return { plugin: PLUGIN_VERSION, workflow: null }
+  }
+  if (!isRecord(value)) return null
+  if (typeof value.plugin !== 'string' || value.plugin === '') return null
+  if (
+    value.workflow !== null &&
+    value.workflow !== undefined &&
+    typeof value.workflow !== 'string'
+  ) {
+    return null
+  }
+  // A replayed snapshot may have been stored by an older plugin build, but the
+  // plugin version is fixed at worker start, so the current one is authoritative.
+  return { plugin: PLUGIN_VERSION, workflow: value.workflow ?? null }
+}
+
 /** Reads back a stored snapshot, or null when it does not have the contract's shape. */
 export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
   if (!isRecord(value)) return null
@@ -234,6 +257,8 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
     if (typeof totals[key] !== 'number') return null
   }
   if (!Array.isArray(projects)) return null
+  const versions = parseVersions(value.versions)
+  if (versions === null) return null
   for (const section of projects) {
     if (!isRecord(section)) return null
     if (typeof section.projectId !== 'string') return null
@@ -255,6 +280,7 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
   return {
     ...(value as unknown as FlowPanelSnapshot),
     refreshing: false,
+    versions,
     github: parseGithubStatus(value.github),
     projects: projects.map((section) => ({
       ...(section as unknown as ProjectSection),

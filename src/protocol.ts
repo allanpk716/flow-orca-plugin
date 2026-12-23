@@ -91,6 +91,14 @@ export interface GithubStatus {
   throttle: GithubThrottle | null
 }
 
+/** The versions the footer shows; `workflow` is null when it cannot be determined. */
+export interface SnapshotVersions {
+  /** This plugin's manifest version, without a `v` prefix. */
+  plugin: string
+  /** flowctl's `versionLabel()` output, or null when it is unknown. */
+  workflow: string | null
+}
+
 /** flowctl `statusModel`'s return structure, unchanged. */
 export interface StatusModel {
   actions: StatusAction[]
@@ -130,6 +138,8 @@ export interface FlowPanelSnapshot {
   totals: { projects: number; actions: number; running: number }
   /** GitHub rate-limit state summarized across projects. */
   github: GithubStatus
+  /** The versions the footer at the panel's bottom shows. */
+  versions: SnapshotVersions
   /** Active repositories only, sorted by project name. */
   projects: ProjectSection[]
 }

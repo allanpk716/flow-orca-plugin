@@ -4,6 +4,14 @@ import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import type { IoCallOptions, StatusModelFn, StatusIo } from './protocol'
 
+/** What loading flowctl answers: the resolved module's path and its usable exports. */
+export interface LoadedFlowctl {
+  path: string
+  statusModel: StatusModelFn
+  /** flowctl's optional `versionLabel` export; the worker validates it before use. */
+  versionLabel?: unknown
+}
+
 /** Where the plugin looks for flowctl.mjs when the setting is empty, for error copy. */
 export const DEFAULT_FLOWCTL_PATH = '~/.claude/skills/flow/flowctl.mjs'
 
@@ -12,9 +20,7 @@ function defaultFlowctlLocation(): string {
 }
 
 /** Resolves flowctl.mjs, imports it, and extracts `statusModel`. */
-export async function loadStatusModel(
-  flowctlPath: string | null
-): Promise<{ path: string; statusModel: StatusModelFn }> {
+export async function loadStatusModel(flowctlPath: string | null): Promise<LoadedFlowctl> {
   const candidate =
     flowctlPath !== null && flowctlPath !== '' ? flowctlPath : defaultFlowctlLocation()
   let resolved = candidate
@@ -31,11 +37,16 @@ export async function loadStatusModel(
   const moduleUrl = `${pathToFileURL(resolved).href}?mtime=${info.mtimeMs}`
   const module = (await import(moduleUrl)) as {
     statusModel?: unknown
+    versionLabel?: unknown
   }
   if (typeof module.statusModel !== 'function') {
     throw new Error(`${resolved} 未导出 statusModel`)
   }
-  return { path: resolved, statusModel: module.statusModel as StatusModelFn }
+  return {
+    path: resolved,
+    statusModel: module.statusModel as StatusModelFn,
+    versionLabel: module.versionLabel
+  }
 }
 
 interface CaptureRun {

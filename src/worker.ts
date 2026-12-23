@@ -10,11 +10,17 @@ import {
   type WorkspaceRecord
 } from './aggregate'
 import { copyText as defaultCopyText } from './clipboard'
-import { DEFAULT_FLOWCTL_PATH, loadStatusModel as defaultLoadStatusModel, runIo as defaultRunIo } from './flowctl'
+import {
+  DEFAULT_FLOWCTL_PATH,
+  loadStatusModel as defaultLoadStatusModel,
+  runIo as defaultRunIo,
+  type LoadedFlowctl
+} from './flowctl'
 import './protocol'
 import type {
   FlowPanelSnapshot,
   GithubThrottle,
+  SnapshotVersions,
   StatusIo,
   StatusModel,
   StatusModelFn
@@ -26,15 +32,13 @@ import {
   type ProjectScheduleState,
   type RefreshSelection
 } from './scheduler'
+import { PLUGIN_VERSION } from './version'
 
 const STORAGE_KEY = 'flow.lastSnapshot'
 
 /** Injectable worker dependencies; tests replace them through `setFlowWorkerDepsForTests`. */
 export interface FlowWorkerDeps {
-  loadStatusModel: (flowctlPath: string | null) => Promise<{
-    path: string
-    statusModel: StatusModelFn
-  }>
+  loadStatusModel: (flowctlPath: string | null) => Promise<LoadedFlowctl>
   runIo: (projectPath: string) => StatusIo
   now: () => number
   setTimer: (callback: () => void, ms: number) => unknown
@@ -95,6 +99,21 @@ function githubCooldownUntil(error: unknown): number | null {
     : null
 }
 
+/** flowctl's failure answer for a version it cannot determine. */
+const WORKFLOW_UNKNOWN_LABEL = 'orca-workflow unknown'
+
+/** Reads flowctl's `versionLabel` export; every unusable answer means「版本未知」. */
+async function workflowVersionOf(loaded: LoadedFlowctl): Promise<string | null> {
+  if (typeof loaded.versionLabel !== 'function') return null
+  try {
+    const label = await (loaded.versionLabel as () => unknown)()
+    if (typeof label !== 'string' || label === '' || label === WORKFLOW_UNKNOWN_LABEL) return null
+    return label
+  } catch {
+    return null
+  }
+}
+
 const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
   refreshedAt: null,
   refreshing: false,
@@ -102,6 +121,7 @@ const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
   flowctlPath: null,
   totals: { projects: 0, actions: 0, running: 0 },
   github: { cooldownUntil: null, throttle: null },
+  versions: { plugin: PLUGIN_VERSION, workflow: null },
   projects: []
 }
 
@@ -129,6 +149,10 @@ export function setFlowWorkerDepsForTests(overrides: Partial<FlowWorkerDeps> | n
 export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): FlowWorker {
   let current: FlowPanelSnapshot = EMPTY_SNAPSHOT
   let closed = false
+  /** flowctl's latest `versionLabel()` answer; null when unknown. */
+  let workflowVersion: string | null = null
+  /** A load failure cleared the version; the next successful load must read it again. */
+  let workflowVersionNeedsReread = false
   const projectStates = new Map<string, ProjectState>()
   const projectByWorkspaceId = new Map<string, string>()
   let eventSubscription: { dispose(): void } | null = null
@@ -193,19 +217,32 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     }))
   }
 
+  function snapshotVersions(): SnapshotVersions {
+    return { plugin: PLUGIN_VERSION, workflow: workflowVersion }
+  }
+
   async function runRound(selection: RefreshSelection): Promise<void> {
     if (closed) return
     try {
       const configured = await readConfiguredFlowctlPath()
-      let loaded: { path: string; statusModel: StatusModelFn }
+      let loaded: LoadedFlowctl
       try {
         loaded = await deps.loadStatusModel(configured)
+        // Full refreshes re-read the version every time; a partial round only does so to
+        // recover from an earlier flowctl load failure.
+        if (selection === 'all' || workflowVersionNeedsReread) {
+          workflowVersion = await workflowVersionOf(loaded)
+          workflowVersionNeedsReread = false
+        }
       } catch (error) {
+        workflowVersion = null
+        workflowVersionNeedsReread = true
         await publish(
           aggregateSnapshot({
             refreshedAt: deps.now(),
             error: { kind: 'flowctl_missing', message: errorMessage(error) },
             flowctlPath: configured ?? DEFAULT_FLOWCTL_PATH,
+            versions: snapshotVersions(),
             projects: [],
             workspaces: [],
             previous: current.projects
@@ -225,6 +262,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
             refreshedAt: deps.now(),
             error: { kind: 'project_list_failed', message: errorMessage(error) },
             flowctlPath: loaded.path,
+            versions: snapshotVersions(),
             projects: [],
             workspaces: [],
             previous: current.projects
@@ -299,6 +337,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
           refreshedAt: deps.now(),
           error: null,
           flowctlPath: loaded.path,
+          versions: snapshotVersions(),
           projects: snapshotInputs(),
           workspaces,
           previous: current.projects
