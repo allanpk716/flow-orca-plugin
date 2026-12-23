@@ -4,8 +4,9 @@ orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里只读查
 状态（需要你处理 / 运行中 / 未接手 / 等待中），点击项目分节和 Flow 卡片直接跳转到对应
 Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定稿，见 `mock/`。
 
-状态：v0.2.0 已发布（tag `v0.2.0`）。相对 v0.1.0：面板排版改进（Flow 信息不换行、分节
-分隔线，#113）、遵守 GitHub 限流冷却与自适应节流、statusModel 调用传入仓库路径作为
+状态：v0.3.0 已发布（tag `v0.3.0`）。相对 v0.2.0：面板底部显示 Flow 插件版本与本机
+orca-workflow（flowctl）版本（#116）。v0.2.0 相对 v0.1.0：面板排版改进（Flow 信息不换行、
+分节分隔线，#113）、遵守 GitHub 限流冷却与自适应节流、statusModel 调用传入仓库路径作为
 cwd。
 
 ## 安装
