@@ -5,8 +5,8 @@ orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里只读查
 Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定稿，见 `mock/`。
 
 状态：v0.4.0。相对 v0.3.0：Windows 面板可显示已连接 WSL2 environment 里的 git 项目，
-本机 flowctl 缺失时不再影响 WSL 项目，复制命令适配 Windows/Linux；Windows WSL 支持
-待真机验收。v0.3.0：面板底部显示 Flow 插件版本与本机 orca-workflow（flowctl）版本
+本机 flowctl 缺失时不再影响 WSL 项目，复制命令适配 Windows/Linux；有 Flow 的分节排在刷新失败的分节前面。2026-12-23 在
+train3060、NUC10 真机验收通过（见 `docs/INSTALL.md` 附录）。v0.3.0：面板底部显示 Flow 插件版本与本机 orca-workflow（flowctl）版本
 （#116）。v0.2.0 相对 v0.1.0：面板排版改进（Flow 信息不换行、
 分节分隔线，#113）、遵守 GitHub 限流冷却与自适应节流、statusModel 调用传入仓库路径作为
 cwd。
@@ -15,7 +15,7 @@ cwd。
 
 **给 agent 的逐步安装指南（含 Windows）见 [`docs/INSTALL.md`](docs/INSTALL.md)。** 平台支持：
 macOS 可以完整使用。Windows 桌面版能显示**注册在 Windows 本机**的项目和已连接 WSL2
-environment 里的 git 项目（WSL 支持待真机验收）；「复制」按钮使用 `clip.exe`。Linux 桌面版
+environment 里的 git 项目（WSL 里需要 orca-workflow 含 `flowctl status --json` 的版本）；「复制」按钮使用 `clip.exe`。Linux 桌面版
 会尝试 `wl-copy` 和 `xclip`。
 
 正式安装（发布后可用）：

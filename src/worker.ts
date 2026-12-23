@@ -284,7 +284,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
   function applyRefreshFailure(state: ProjectState, error: unknown): void {
     const cooldownUntil = githubCooldownUntil(error)
     if (cooldownUntil === null) {
-      state.error = errorMessage(error)
+      state.error = conciseError(errorMessage(error))
       state.cooldownUntil = null
       state.dataGeneratedAt = null
       return

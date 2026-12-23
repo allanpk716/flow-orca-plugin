@@ -76,6 +76,10 @@ function compareByName(
   return left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true })
 }
 
+function failureRank(section: { model: StatusModel | null }): number {
+  return section.model !== null && isActiveModel(section.model) ? 0 : 1
+}
+
 export function localGitProjects(
   projects: readonly {
     id: string
@@ -184,7 +188,8 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
       (section) =>
         section.error !== null || (section.model !== null && isActiveModel(section.model))
     )
-    .sort(compareByName)
+    // Projects with Flows come before refresh failures, so errors never push them off-screen.
+    .sort((left, right) => failureRank(left) - failureRank(right) || compareByName(left, right))
   const totals = {
     projects: sections.length,
     actions: sections.reduce((sum, section) => sum + (section.model?.actions.length ?? 0), 0),

@@ -16,7 +16,7 @@
 |---|---|---|
 | macOS，Orca 桌面版 | 能 | 能（原始开发与验收平台） |
 | Windows，Orca 桌面版，项目注册在 Windows 本机（路径形如 `C:\...`） | 能 | 能；「复制」按钮使用 `clip.exe` |
-| Windows，Flow 项目在 WSL2 host 里（orca-workflow 在 Windows 上的官方用法） | 能（装在 Windows 桌面版上） | 能：面板显示各 WSL environment 的项目；未连接的 environment 显示分节级提示。此路径待真机验收 |
+| Windows，Flow 项目在 WSL2 host 里（orca-workflow 在 Windows 上的官方用法） | 能（装在 Windows 桌面版上） | 能：面板显示各 WSL environment 的项目；未连接的 environment 显示分节级提示（2026-12-23 真机验收通过） |
 | 只有 headless `orca serve`（无桌面版） | 不能 | — |
 
 如果用户的 Flow 都在 WSL2 里，不需要在 Windows 侧放 flowctl.mjs；按第 1 节在 WSL 里安装
@@ -177,10 +177,33 @@ POSIX 绝对路径，`~/` 会按 `$HOME` 展开。该设置对每个发行版生
 
 ## 7. 已知限制（v0.4，Windows 相关）
 
-- Windows WSL 支持已实现但待真机验收；验收前不要把「可以看到 WSL Flow」当成已发布结论。
+- WSL 项目要求该发行版里的 orca-workflow 支持 `flowctl status --json`（orca-workflow `71c95cb` 起）；
+  旧版会让对应分节显示 JSON 解析失败。
+- WSL environment 在 Orca 里显示「启动失败」、插件提示「未连接」时，插件无能为力：需要在 Orca 设置 →
+  远程主机里重新连接。实测 NUC10 的原因是 WSL 里残留一个 Orca 不认的 orcad（提示
+  `An orcad … is running in this distro but is not the recorded one`），要先结束它再点「连接」。
+- Windows 本机旧版 flowctl 副本 + 旧版 gh 会让每个本机项目报 `Unknown JSON field: "parent"`；更新
+  Windows 侧 orca-workflow 副本即可，或删掉它只用 WSL（本机 flowctl 缺失时插件只隐藏本机项目）。
 - 非 GitHub 仓库和没有 remote 的仓库会以「刷新失败」分节出现在面板里，属于噪音，不影响其他项目。
 - 面板里出现「#N 已中断 → /flow resume N」：如果这个 Flow 的 coordinator 跑在另一台机器上，本机
   看到的就是「已中断」。这是 statusModel 按本机 Orca 状态给出的判断，不代表 Flow 真的停了。
+
+## 附：Windows 实测记录（2026-12-23，v0.4.0）
+
+插件 `wsl-projects` 分支 `5473faf`（v0.4.0）；orca-workflow `windows-plugin-bridge` 分支 `71c95cb`；
+Orca for Windows 1.4.316；本地目录安装，pluginKey `local.flow`。
+
+- **train3060**（Win10，`Ubuntu-24.04 (WSL)` 已连接）：快照 `error: null`；`flow-toy-wsl29`（GitHub
+  Tracker）分节 `hostLabel = Ubuntu-24.04 (WSL)`，动作 `/flow merge 1`；`flow-accept-files`（文件
+  Tracker，无 remote）分节可见 Flow #1；`wslWorkflows` 显示 `71c95cb`；未连接的
+  `Ubuntu-24.04-2 (WSL)` 显示一行「未连接」提示。全量刷新间隔约 68 秒，单个 WSL 项目
+  `status --json` 1–3 秒。
+- **NUC10**（Win11，WSL 环境桥断开、Windows 侧无 flowctl）：快照 `hostErrors` 为
+  `Ubuntu-24.04 (WSL)` 的「未连接：在 Orca 里连接该 WSL host 后自动恢复」，整面板显示「未找到
+  orca-workflow」引导，没有逐项目的错误噪音。
+- 首轮发现并已修复：插件 worker 的 cwd 是 Orca 安装目录，Windows 先搜当前目录，`spawn('orca')` 命中
+  桌面版 `Orca.exe`（报 `Cannot find module …\orca\host`）；WSL 调用改在用户主目录 spawn。
+  `wsl.exe` 必须用 `--exec`，否则发行版默认 shell 会先展开脚本。
 
 ## 附：Windows 实测记录（2026-12-21）
 
