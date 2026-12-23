@@ -9,15 +9,19 @@ orca-workflow 的伴生 Orca 插件：在一个侧边栏面板里只读展示本
 _Avoid_: 看板, dashboard（终端里的看板叫 Watch）
 
 **项目分节**:
-面板里一个仓库对应的一节，节头是项目名、活跃数和跳转入口，下面是该仓库的 Flow 卡片、action 行、未接手行和等待中行。
+面板里一个仓库对应的一节，节头是项目名、活跃数和跳转入口，下面是该仓库的 Flow 组块、未接手行和等待中行。
 _Avoid_: 项目卡片, repo 卡
 
 **Flow 卡片**:
 项目分节里一个运行中（`flow:active`）Flow 的卡片，展示阶段进度、当前阶段时长、票进度和 Coordinator 徽章。
 _Avoid_: 任务卡
 
+**Flow 组块**:
+项目分节里一个 Flow 的整块：它的 Flow 卡片，连同属于这个 Flow 的 action 行。action 所属的 Flow 不在运行中时，这些 action 行单独成一个组块。
+_Avoid_: Flow 分组, Flow 卡片（卡片只是组块里的一部分）
+
 **action 行**:
-一条「需要你处理」的事项，来自 flowctl 状态模型的 action，按 tier 着色，可带命令或链接。
+一条「需要你处理」的事项，来自 flowctl 状态模型的 action，属于某个 Flow，显示在该 Flow 的组块里；按 tier 标出紧急度，可带命令或链接。
 _Avoid_: 待办, todo
 
 **活跃仓库**:

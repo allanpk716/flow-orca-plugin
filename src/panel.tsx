@@ -1,9 +1,11 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Card,
+  Code,
   EmptyState,
   IconButton,
   List,
@@ -14,9 +16,11 @@ import {
   Row,
   set,
   shell,
+  Separator,
   Spinner,
   Stack,
   Text,
+  type OrcaNode,
   type PanelContext
 } from 'orca'
 import './protocol'
@@ -143,7 +147,7 @@ function SummaryBar({ current }: { current: FlowPanelSnapshot }) {
   return (
     <Card>
       <Stack gap="xs">
-        <Row justify="between" align="center" gap="sm">
+        <Row justify="between" align="center" gap="sm" wrap>
           <Text size="sm">{summaryText(current)}</Text>
           <Row gap="xs" align="center">
             {current.refreshedAt !== null ? (
@@ -163,7 +167,7 @@ function SummaryBar({ current }: { current: FlowPanelSnapshot }) {
             </Button>
           </Row>
         </Row>
-        <Row gap="xs" align="center">
+        <Row gap="xs" align="center" wrap>
           {FILTERS.map((candidate) => {
             const count = filterCount(current, candidate.key)
             return (
@@ -208,23 +212,39 @@ function StageProgress({ flow }: { flow: RunningFlow }) {
   const stages = stagesOf(flow.kind)
   const currentIndex =
     flow.stage === null ? -1 : stages.findIndex((stage) => stage.key === flow.stage)
+  const nodes: OrcaNode[] = []
+  stages.forEach((stage, index) => {
+    const done = index < currentIndex
+    const current = index === currentIndex
+    if (index > 0) {
+      nodes.push(
+        <Text key={`stage-arrow-${flow.flowId}-${stage.key}`} muted size="xs">
+          →
+        </Text>
+      )
+    }
+    if (current) {
+      nodes.push(
+        <Badge key={`stage-${flow.flowId}-${stage.key}`} tone="accent">
+          {`● ${stage.label}`}
+        </Badge>
+      )
+      return
+    }
+    nodes.push(
+      <Text
+        key={`stage-${flow.flowId}-${stage.key}`}
+        tone={done ? 'success' : 'neutral'}
+        muted={!done}
+        size="xs"
+      >
+        {done ? `✓ ${stage.label}` : stage.label}
+      </Text>
+    )
+  })
   return (
-    <Row gap="sm" align="center" wrap>
-      {stages.map((stage, index) => {
-        const done = index < currentIndex
-        const current = index === currentIndex
-        const label = `${done ? '✓ ' : current ? '● ' : ''}${stage.label}`
-        return (
-          <Text
-            key={`stage-${flow.flowId}-${stage.key}`}
-            tone={done ? 'success' : current ? 'accent' : 'neutral'}
-            muted={!done && !current}
-            size="xs"
-          >
-            {label}
-          </Text>
-        )
-      })}
+    <Row gap="xs" align="center" wrap>
+      {nodes}
     </Row>
   )
 }
@@ -234,10 +254,10 @@ function CoordinatorBadge({ flow }: { flow: RunningFlow }) {
   return <Badge tone={info.tone}>{info.label}</Badge>
 }
 
-function actionTierTone(tier: number): 'danger' | 'warning' | 'neutral' {
-  if (tier <= 2) return 'danger'
-  if (tier <= 4) return 'warning'
-  return 'neutral'
+function actionIcon(tier: number): { text: string; tone: 'danger' | 'warning'; muted: boolean } {
+  if (tier <= 2) return { text: '⚠', tone: 'danger', muted: false }
+  if (tier <= 4) return { text: 'ⓘ', tone: 'warning', muted: false }
+  return { text: 'ⓘ', tone: 'warning', muted: true }
 }
 
 /**
@@ -266,7 +286,15 @@ async function openExternal(url: string): Promise<void> {
   await shell.openExternal(url)
 }
 
-function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlow }) {
+function FlowCard({
+  section,
+  flow,
+  compact
+}: {
+  section: ProjectSection
+  flow: RunningFlow
+  compact: boolean
+}) {
   const stages = stagesOf(flow.kind)
   const currentStage =
     flow.stage === null ? null : stages.find((stage) => stage.key === flow.stage) ?? null
@@ -275,12 +303,12 @@ function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlo
     section.flowWorkspaces[String(flow.flowId)] !== undefined || section.mainWorkspaceId !== null
   return (
     <ListItem
-      title={`#${flow.flowId} ${flow.title}`}
       disabled={!canOpen}
       onPress={() => void openFlow(section, flow)}
     >
       <Stack gap="xs">
-        <Row justify="between" align="center">
+        <Row gap="xs" align="center" wrap>
+          <Text weight="semibold">{`#${flow.flowId} ${flow.title}`}</Text>
           {flow.kind === 'feature' || flow.kind === 'fix' ? (
             <Badge tone={flow.kind === 'fix' ? 'warning' : 'accent'}>{flow.kind}</Badge>
           ) : (
@@ -288,70 +316,181 @@ function FlowCard({ section, flow }: { section: ProjectSection; flow: RunningFlo
               未知类型
             </Text>
           )}
-          <CoordinatorBadge flow={flow} />
         </Row>
-        <StageProgress flow={flow} />
-        <Row justify="between" align="center" gap="sm">
-          <Text muted size="xs">
-            {currentStage !== null && flow.stageStartedAt === null ? currentStage.label : null}
-            {currentStage !== null && flow.stageStartedAt !== null
-              ? `${currentStage.label} · `
-              : null}
-            {currentStage !== null && flow.stageStartedAt !== null ? (
-              <RelativeTime at={flow.stageStartedAt} />
-            ) : null}
-          </Text>
-          {tickets !== null ? (
-            <Text muted size="xs">
-              {tickets}
-            </Text>
-          ) : null}
-        </Row>
+        {compact ? null : (
+          <>
+            <StageProgress flow={flow} />
+            <Row gap="xs" align="center" wrap>
+              <CoordinatorBadge flow={flow} />
+              {currentStage !== null ? (
+                <Text muted size="xs">
+                  {flow.stageStartedAt !== null ? `${currentStage.label} · ` : currentStage.label}
+                  {flow.stageStartedAt !== null ? (
+                    <RelativeTime at={flow.stageStartedAt} />
+                  ) : null}
+                </Text>
+              ) : null}
+              {tickets !== null ? (
+                <Text muted size="xs">
+                  {tickets}
+                </Text>
+              ) : null}
+            </Row>
+          </>
+        )}
       </Stack>
     </ListItem>
   )
 }
 
-function ActionRow({ action }: { action: StatusAction }) {
+/**
+ * The group title already shows `#N`, so in-group action titles drop that prefix; orphan action
+ * groups keep it because their Flow card is not there.
+ */
+function actionTitle(action: StatusAction, showFlowNumber: boolean): string {
+  if (showFlowNumber) return action.label
+  const prefix = `#${action.flowId} `
+  return action.label.startsWith(prefix) ? action.label.slice(prefix.length) : action.label
+}
+
+function ActionRow({
+  action,
+  showFlowNumber
+}: {
+  action: StatusAction
+  showFlowNumber: boolean
+}) {
   const command = action.command
   const link = action.link
-  const tone = actionTierTone(action.tier)
+  const icon = actionIcon(action.tier)
   const body = actionBodyText(action)
   return (
-    <Callout tone={tone} title={action.label}>
-      <Stack gap="xs">
-        {body !== null ? (
-          <Text tone={tone} size="sm">
-            {body}
-          </Text>
-        ) : null}
-        <Row justify="end" align="center" gap="xs" wrap>
-          {command !== null ? (
-            <Text size="sm">{command}</Text>
-          ) : null}
-          {command !== null ? (
-            <Button
-              key={`copy-action-${action.flowId}-${action.index ?? 0}`}
-              size="sm"
-              variant="ghost"
-              onPress={() => void copyCommand(command)}
-            >
-              复制
-            </Button>
-          ) : null}
-          {link !== null ? (
-            <Button
-              key={`link-${action.flowId}-${action.index ?? 0}`}
-              size="sm"
-              variant="outline"
-              onPress={() => void openExternal(link)}
-            >
-              打开链接 ↗
-            </Button>
-          ) : null}
+    <Stack gap="xs">
+      <Row gap="xs" align="center" wrap>
+        <Text tone={icon.muted ? undefined : icon.tone} muted={icon.muted} size="xs">
+          {icon.text}
+        </Text>
+        <Text weight="medium" size="sm">
+          {actionTitle(action, showFlowNumber)}
+        </Text>
+      </Row>
+      {body !== null ? (
+        <Text muted size="xs">
+          {body}
+        </Text>
+      ) : null}
+      {command !== null || link !== null ? (
+        <Row
+          key={`action-controls-${action.flowId}-${action.index ?? 0}`}
+          justify={command === null ? 'end' : 'between'}
+          align="center"
+          gap="xs"
+          wrap
+        >
+          {command !== null ? <Code>{command}</Code> : null}
+          <Row gap="xs" align="center">
+            {command !== null ? (
+              <Button
+                key={`copy-action-${action.flowId}-${action.index ?? 0}`}
+                size="xs"
+                variant="ghost"
+                onPress={() => void copyCommand(command)}
+              >
+                复制
+              </Button>
+            ) : null}
+            {link !== null ? (
+              <Button
+                key={`link-${action.flowId}-${action.index ?? 0}`}
+                size="xs"
+                variant="ghost"
+                onPress={() => void openExternal(link)}
+              >
+                打开链接 ↗
+              </Button>
+            ) : null}
+          </Row>
         </Row>
-      </Stack>
-    </Callout>
+      ) : null}
+    </Stack>
+  )
+}
+
+function ActionSubBlock({
+  section,
+  actions,
+  showFlowNumber
+}: {
+  section: ProjectSection
+  actions: readonly StatusAction[]
+  showFlowNumber: boolean
+}) {
+  return (
+    <Box background="muted" radius="sm" padding="sm" direction="column" gap="xs">
+      {actions.map((action, index) => (
+        <ActionRow
+          key={`action-${section.projectId}-${action.flowId}-${action.index ?? index}`}
+          action={action}
+          showFlowNumber={showFlowNumber}
+        />
+      ))}
+    </Box>
+  )
+}
+
+function FlowGroup({
+  section,
+  flow,
+  actions,
+  showActions,
+  compact
+}: {
+  section: ProjectSection
+  flow: RunningFlow
+  actions: readonly StatusAction[]
+  showActions: boolean
+  compact: boolean
+}) {
+  return (
+    <Box border radius="md" padding="sm" direction="column" gap="sm">
+      <List label={`Flow #${flow.flowId} ${flow.title}`}>
+        <FlowCard
+          key={`flow-card-${section.projectId}-${flow.flowId}`}
+          section={section}
+          flow={flow}
+          compact={compact}
+        />
+      </List>
+      {showActions && actions.length > 0 ? (
+        <ActionSubBlock
+          key={`flow-group-${section.projectId}-${flow.flowId}-actions`}
+          section={section}
+          actions={actions}
+          showFlowNumber={false}
+        />
+      ) : null}
+    </Box>
+  )
+}
+
+function OrphanActionGroup({
+  section,
+  flowId,
+  actions
+}: {
+  section: ProjectSection
+  flowId: number
+  actions: readonly StatusAction[]
+}) {
+  return (
+    <Box border radius="md" padding="sm">
+      <ActionSubBlock
+        key={`orphan-actions-${section.projectId}-${flowId}-actions`}
+        section={section}
+        actions={actions}
+        showFlowNumber
+      />
+    </Box>
   )
 }
 
@@ -384,20 +523,39 @@ function UnclaimedRow({ section, item }: { section: ProjectSection; item: Unclai
   )
 }
 
-function MinorRows({ section }: { section: ProjectSection }) {
+function MinorBlock({ section }: { section: ProjectSection }) {
   const model = section.model
   if (model === null) return null
   const unclaimed = model.unclaimed.items.slice(0, MINOR_ROWS)
   const unclaimedMore = model.unclaimed.items.length - unclaimed.length + model.unclaimed.more
   const waiting = model.waiting.items.slice(0, MINOR_ROWS)
   const waitingMore = model.waiting.items.length - waiting.length + model.waiting.more
+  const showMergeFirst =
+    model.unclaimed.mergeFirst.length > 0 &&
+    (model.unclaimed.items.length > 0 || model.unclaimed.error !== null)
+  const hasContent =
+    showMergeFirst ||
+    model.unclaimed.error !== null ||
+    unclaimed.length > 0 ||
+    unclaimedMore > 0 ||
+    model.waiting.error !== null ||
+    waiting.length > 0 ||
+    waitingMore > 0
+  if (!hasContent) return null
   return (
-    <Stack gap="xs">
-      {model.unclaimed.mergeFirst.length > 0 &&
-      (model.unclaimed.items.length > 0 || model.unclaimed.error !== null) ? (
-        <Callout tone="warning" icon="warning">
-          {`先 /flow merge ${model.unclaimed.mergeFirst.join('、')} 再开新 Flow`}
-        </Callout>
+    <Box background="muted" radius="sm" padding="sm" direction="column" gap="xs">
+      <Text muted size="xs" weight="semibold">
+        未接手 · 等待中
+      </Text>
+      {showMergeFirst ? (
+        <Row key={`merge-first-${section.projectId}`} gap="xs" align="center" wrap>
+          <Text tone="warning" size="xs">
+            ⚠
+          </Text>
+          <Text size="xs">
+            {`先 /flow merge ${model.unclaimed.mergeFirst.join('、')} 再开新 Flow`}
+          </Text>
+        </Row>
       ) : null}
       {model.unclaimed.error !== null ? (
         <Text key={`unclaimed-error-${section.projectId}`} muted size="xs">
@@ -431,20 +589,47 @@ function MinorRows({ section }: { section: ProjectSection }) {
           {`另有 ${waitingMore} 个等待中`}
         </Text>
       ) : null}
-    </Stack>
+    </Box>
   )
 }
 
 function ProjectSectionView({ section }: { section: ProjectSection }) {
   const currentFilter = read(filter)
-  const showRunning = currentFilter === 'all' || currentFilter === 'running'
-  const showActions = currentFilter === 'all' || currentFilter === 'actions'
-  const running = showRunning ? section.model?.running ?? [] : []
-  const actions = showActions ? section.model?.actions ?? [] : []
+  const running = section.model?.running ?? []
+  const actions = currentFilter === 'running' ? [] : section.model?.actions ?? []
+  const runningIds = new Set(running.map((flow) => flow.flowId))
+  const groupedActions = new Map<number, StatusAction[]>()
+  const orphanActions = new Map<number, StatusAction[]>()
+  for (const action of actions) {
+    const bucket = runningIds.has(action.flowId) ? groupedActions : orphanActions
+    const existing = bucket.get(action.flowId)
+    if (existing === undefined) {
+      bucket.set(action.flowId, [action])
+    } else {
+      existing.push(action)
+    }
+  }
+  const flows =
+    currentFilter === 'actions'
+      ? running.filter((flow) => (groupedActions.get(flow.flowId)?.length ?? 0) > 0)
+      : running
+  const compact = currentFilter === 'actions'
+  const showSubBlocks = currentFilter !== 'running'
+  const hasGroups = flows.length > 0 || orphanActions.size > 0
   return (
-    <Stack gap="xs">
-      <Row justify="between" align="center">
-        <Row gap="xs" align="center">
+    <Stack gap="sm">
+      <Row
+        key={`section-header-${section.projectId}`}
+        justify="between"
+        align="center"
+        gap="xs"
+      >
+        <Row
+          key={`section-header-text-${section.projectId}`}
+          gap="xs"
+          align="center"
+          wrap
+        >
           <Text weight="semibold">{section.name}</Text>
           <Text muted size="xs">{`${section.activeCount} 活跃`}</Text>
           {section.dataGeneratedAt != null ? (
@@ -467,28 +652,33 @@ function ProjectSectionView({ section }: { section: ProjectSection }) {
           {`刷新失败：${section.error}`}
         </Callout>
       ) : null}
-      {running.length > 0 ? (
-        <List label={`${section.name} 的 Flow`}>
-          {running.map((flow) => (
-            <FlowCard
-              section={section}
-              flow={flow}
-              key={`flow-card-${section.projectId}-${flow.flowId}`}
-            />
-          ))}
-        </List>
-      ) : null}
-      {actions.length > 0 ? (
-        <Stack gap="xs">
-          {actions.map((action, index) => (
-            <ActionRow
-              key={`action-${section.projectId}-${action.flowId}-${action.index ?? index}`}
-              action={action}
-            />
-          ))}
+      {hasGroups ? (
+        <Stack gap="sm">
+          {[
+            ...flows.map((flow) => (
+              <FlowGroup
+                key={`flow-group-${section.projectId}-${flow.flowId}`}
+                section={section}
+                flow={flow}
+                actions={groupedActions.get(flow.flowId) ?? []}
+                showActions={showSubBlocks}
+                compact={compact}
+              />
+            )),
+            ...[...orphanActions.entries()].map(([flowId, orphan]) => (
+              <OrphanActionGroup
+                key={`orphan-actions-${section.projectId}-${flowId}`}
+                section={section}
+                flowId={flowId}
+                actions={orphan}
+              />
+            ))
+          ]}
         </Stack>
       ) : null}
-      {currentFilter === 'all' ? <MinorRows section={section} /> : null}
+      {currentFilter === 'all' ? (
+        <MinorBlock key={`minor-${section.projectId}`} section={section} />
+      ) : null}
     </Stack>
   )
 }
@@ -504,9 +694,14 @@ function ProjectSections({ current }: { current: FlowPanelSnapshot }) {
       />
     )
   }
-  return sections.map((section) => (
-    <ProjectSectionView key={`section-${section.projectId}`} section={section} />
-  ))
+  return sections.flatMap((section, index) => {
+    const view = <ProjectSectionView key={`section-${section.projectId}`} section={section} />
+    if (index === 0) return [view]
+    return [
+      <Separator key={`section-separator-${section.projectId}`} />,
+      view
+    ]
+  })
 }
 
 function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {

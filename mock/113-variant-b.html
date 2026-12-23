@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>候选 B · Flow 归组</title>
+  <style>
+    :root {
+      --bg: #181818;
+      --card: #1f1f1f;
+      --muted-bg: #242424;
+      --border: #2e2e2e;
+      --text: #ececec;
+      --muted: #8b8b8b;
+      --accent: #ededed;
+      --success: #3fb950;
+      --warning: #e3a008;
+      --danger: #f0565b;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.45;
+      padding: 12px 12px 48px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .candidate-label {
+      color: var(--muted);
+      font-size: 11px;
+      margin: 0 0 8px;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .summary-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px;
+    }
+
+    .summary-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .summary-text {
+      margin: 0;
+      font-size: 12.5px;
+    }
+
+    .refresh-area {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .refresh-label {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .button {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.2;
+      min-height: 26px;
+      padding: 4px 8px;
+      white-space: nowrap;
+    }
+
+    .button:hover,
+    .button:focus-visible {
+      background: var(--muted-bg);
+    }
+
+    .chip.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+      font-weight: 600;
+    }
+
+    .chip.warning {
+      background: rgba(227, 160, 8, 0.15);
+      border-color: var(--warning);
+      color: var(--warning);
+    }
+
+    .chip.warning.selected {
+      background: rgba(227, 160, 8, 0.15);
+      border-color: var(--warning);
+      color: var(--warning);
+      font-weight: 600;
+    }
+
+    .sections {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-separator {
+      height: 1px;
+      background: var(--border);
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+    }
+
+    .section-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      min-width: 0;
+    }
+
+    .project-name {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .active-count {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .open-project {
+      margin-left: auto;
+    }
+
+    .flow-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-group {
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+
+    .flow-card {
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .flow-card:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .flow-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+    }
+
+    .flow-number {
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .flow-title {
+      flex: 1 1 180px;
+      font-size: 14px;
+      font-weight: 600;
+      min-width: 0;
+    }
+
+    .badge {
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 1px 6px;
+      white-space: nowrap;
+    }
+
+    .badge-accent {
+      background: rgba(237, 237, 237, 0.15);
+      color: var(--text);
+    }
+
+    .badge-warning {
+      background: rgba(227, 160, 8, 0.15);
+      color: var(--warning);
+    }
+
+    .badge-success {
+      background: rgba(63, 185, 80, 0.15);
+      color: var(--success);
+    }
+
+    .badge-danger {
+      background: rgba(240, 86, 91, 0.15);
+      color: var(--danger);
+    }
+
+    .stage-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .stage {
+      font-size: 12.5px;
+    }
+
+    .stage-done {
+      color: var(--success);
+    }
+
+    .stage-future {
+      color: var(--muted);
+    }
+
+    .stage-current {
+      background: var(--accent);
+      border-radius: 999px;
+      color: #000000;
+      font-weight: 600;
+      padding: 1px 6px;
+    }
+
+    .stage-arrow {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .flow-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      margin-top: 8px;
+    }
+
+    .flow-meta {
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    .ticket-progress {
+      color: var(--muted);
+      font-size: 12.5px;
+      font-family: var(--mono);
+    }
+
+    .group-separator {
+      height: 1px;
+      background: var(--border);
+      margin: 8px 0;
+    }
+
+    .callout {
+      border-left: 2px solid var(--border);
+      padding-left: 8px;
+    }
+
+    .callout.danger {
+      border-left-color: var(--danger);
+    }
+
+    .callout.warning {
+      border-left-color: var(--warning);
+    }
+
+    .callout-title {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .callout.danger .callout-title {
+      color: var(--danger);
+    }
+
+    .callout.warning .callout-title {
+      color: var(--warning);
+    }
+
+    .callout-body {
+      color: var(--text);
+      font-size: 14px;
+      margin: 4px 0 0;
+    }
+
+    .command {
+      color: var(--text);
+      display: block;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      margin-top: 4px;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    .callout-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .minor-box {
+      background: var(--muted-bg);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+    }
+
+    .minor-title {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .minor-row {
+      align-items: center;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 11px;
+      gap: 4px 8px;
+      justify-content: space-between;
+    }
+
+    .minor-text {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+
+    .minor-button {
+      color: var(--muted);
+      font-size: 11px;
+      min-height: 22px;
+      padding: 2px 4px;
+    }
+
+    .toast {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      bottom: 12px;
+      color: var(--text);
+      display: none;
+      font-size: 12.5px;
+      left: 12px;
+      overflow-wrap: anywhere;
+      padding: 8px;
+      position: fixed;
+      right: 12px;
+      white-space: normal;
+    }
+
+    .toast.show {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <p class="candidate-label">候选 B · Flow 归组</p>
+  <main class="panel">
+    <section class="summary-card" aria-label="Flow 进度汇总">
+      <div class="summary-row">
+        <p class="summary-text">3 个项目 · 4 件待处理 · 4 个 Flow 运行中</p>
+        <div class="refresh-area">
+          <span class="refresh-label">1秒前 刷新</span>
+          <button class="button" type="button" id="refresh-button">↻ 刷新</button>
+        </div>
+      </div>
+      <div class="filters" role="group" aria-label="筛选 Flow 进度">
+        <button class="button chip selected" type="button" data-filter="all">全部</button>
+        <button class="button chip warning" type="button" data-filter="actions">待处理 4</button>
+        <button class="button chip" type="button" data-filter="running">运行中 4</button>
+      </div>
+    </section>
+    <div class="sections" id="sections"></div>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const DATA = [
+      {
+        projectId: 'orca-workflow',
+        name: 'orca-workflow',
+        activeCount: 3,
+        flows: [
+          {
+            number: 142,
+            kind: 'feature',
+            title: 'Watch 面板在多仓库模式下按最近活动排序，并在 Coordinator 中断时给出可复制的恢复命令',
+            stages: [
+              { label: '✓ 设计', state: 'done' },
+              { label: '● 实现', state: 'current' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '在线', tone: 'success' },
+            meta: '实现 · 2 小时前',
+            ticketProgress: '■■□□□ 2/5',
+            action: {
+              tone: 'warning',
+              icon: '⚠',
+              title: '#142 待人工验收',
+              body: '票 #145 需要在真机上验收复制按钮',
+              link: 'https://github.com/allanpk716/orca-workflow/issues/145',
+              linkLabel: '打开链接 ↗'
+            }
+          },
+          {
+            number: 138,
+            kind: 'fix',
+            title: '修复 flowctl status 在 GitHub 限流冷却期间重复请求导致额度耗尽的问题',
+            stages: [
+              { label: '✓ 诊断', state: 'done' },
+              { label: '✓ 实现', state: 'done' },
+              { label: '● 审查', state: 'current' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '已中断', tone: 'danger' },
+            meta: '审查 · 35 分钟前',
+            ticketProgress: '■■■ 3/3',
+            action: {
+              tone: 'danger',
+              icon: '⚠',
+              title: '#138 Coordinator 已中断',
+              body: 'Coordinator 会话异常退出，恢复后从审查阶段继续',
+              command: '/flow resume 138'
+            }
+          }
+        ],
+        orphanActions: [
+          {
+            tone: 'warning',
+            icon: '⚠',
+            title: '#131 PR 待合并',
+            body: 'PR #131 已通过审查，等你合并',
+            command: '/flow merge 131'
+          }
+        ],
+        minor: {
+          unclaimed: [
+            {
+              text: '#150 状态栏在没有 Flow 时显示上次刷新时间',
+              command: '/flow start 150'
+            },
+            {
+              text: '#151 Watch 输出支持按项目折叠，避免多仓库时刷屏',
+              command: '/flow start 151'
+            }
+          ],
+          unclaimedMore: '另有 2 个未接手',
+          waiting: ['#147 Watch 支持远程主机仓库 · 等 #142 合并']
+        }
+      },
+      {
+        projectId: 'flow-orca-plugin',
+        name: 'flow-orca-plugin',
+        activeCount: 1,
+        flows: [
+          {
+            number: 113,
+            kind: 'feature',
+            title: '面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔',
+            stages: [
+              { label: '● 设计', state: 'current' },
+              { label: '实现', state: 'future' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '讨论中', tone: 'accent' },
+            meta: '设计 · 47 秒前',
+            ticketProgress: null,
+            action: {
+              tone: 'danger',
+              icon: '⚠',
+              title: '#113 讨论中',
+              body: '到 Design session 标签页参与',
+              command: '/flow switch term_814e5d02-7d5a-4197-869c-0056ef016398'
+            }
+          }
+        ],
+        orphanActions: [],
+        minor: null
+      },
+      {
+        projectId: 'ssh-manager-mcp',
+        name: 'ssh-manager-mcp',
+        activeCount: 1,
+        flows: [
+          {
+            number: 57,
+            kind: 'fix',
+            title: 'exec_background 在 broker 重连后丢失输出',
+            stages: [
+              { label: '● 诊断', state: 'current' },
+              { label: '实现', state: 'future' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '在线', tone: 'success' },
+            meta: '诊断 · 12 分钟前',
+            ticketProgress: null,
+            action: null
+          }
+        ],
+        orphanActions: [],
+        minor: null
+      }
+    ];
+
+    let currentFilter = 'all';
+    let toastTimer = null;
+
+    const sectionsElement = document.getElementById('sections');
+    const toastElement = document.getElementById('toast');
+
+    function showToast(message) {
+      toastElement.textContent = message;
+      toastElement.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastElement.classList.remove('show'), 1500);
+    }
+
+    function stageHtml(stages) {
+      const items = stages.map((stage) => {
+        const className = stage.state === 'current'
+          ? 'stage stage-current'
+          : `stage stage-${stage.state}`;
+        return `<span class="${className}">${stage.label}</span>`;
+      });
+      return items.join('<span class="stage-arrow" aria-hidden="true">→</span>');
+    }
+
+    function actionButtons(action) {
+      if (action.command) {
+        return `<button class="button" type="button" data-copy="${action.command}">复制</button>`;
+      }
+      if (action.link) {
+        return `<button class="button" type="button" data-open="${action.link}">${action.linkLabel}</button>`;
+      }
+      return '';
+    }
+
+    function actionHtml(action) {
+      if (!action) return '';
+      return `
+        <div class="callout ${action.tone}">
+          <p class="callout-title"><span aria-hidden="true">${action.icon}</span>${action.title}</p>
+          <p class="callout-body">${action.body}</p>
+          ${action.command ? `<code class="command">${action.command}</code>` : ''}
+          <div class="callout-actions">${actionButtons(action)}</div>
+        </div>`;
+    }
+
+    function flowCardHtml(flow, showDetails) {
+      const details = showDetails ? `
+        <div class="stage-row" aria-label="阶段">${stageHtml(flow.stages)}</div>
+        <div class="flow-meta-row">
+          <span class="badge badge-${flow.coordinator.tone}">${flow.coordinator.label}</span>
+          <span class="flow-meta">${flow.meta}</span>
+          ${flow.ticketProgress ? `<span class="ticket-progress">${flow.ticketProgress}</span>` : ''}
+        </div>` : '';
+
+      return `
+        <div class="flow-card" role="button" tabindex="0" data-flow="${flow.number}" aria-label="跳转到 Flow #${flow.number} 的 workspace">
+          <div class="flow-title-row">
+            <span class="flow-number">#${flow.number}</span>
+            <span class="flow-title">${flow.title}</span>
+            <span class="badge badge-${flow.kind === 'fix' ? 'warning' : 'accent'}">${flow.kind}</span>
+          </div>
+          ${details}
+        </div>`;
+    }
+
+    function flowGroupHtml(flow) {
+      const hasAction = Boolean(flow.action);
+      const showAction = currentFilter !== 'running' && hasAction;
+      const showDetails = currentFilter !== 'actions';
+      return `
+        <article class="flow-group">
+          ${flowCardHtml(flow, showDetails)}
+          ${showAction ? `<div class="group-separator"></div>${actionHtml(flow.action)}` : ''}
+        </article>`;
+    }
+
+    function minorRowHtml(row) {
+      return `
+        <div class="minor-row">
+          <span class="minor-text">${row.text}</span>
+          <button class="button minor-button" type="button" data-copy="${row.command}">复制</button>
+        </div>`;
+    }
+
+    function minorHtml(minor) {
+      if (!minor || currentFilter !== 'all') return '';
+      const unclaimed = minor.unclaimed.map(minorRowHtml).join('');
+      const more = minor.unclaimedMore
+        ? `<p class="minor-title">${minor.unclaimedMore}</p>` : '';
+      const waiting = minor.waiting.map((text) => `
+        <div class="minor-row"><span class="minor-text">${text}</span></div>`).join('');
+      return `
+        <section class="minor-box" aria-label="未接手与等待中">
+          <p class="minor-title">未接手 · 等待中</p>
+          ${unclaimed}${more}${waiting}
+        </section>`;
+    }
+
+    function sectionHtml(section) {
+      const flowGroups = section.flows
+        .filter((flow) => currentFilter !== 'actions' || Boolean(flow.action))
+        .map(flowGroupHtml)
+        .join('');
+      const orphanActions = currentFilter === 'running'
+        ? ''
+        : section.orphanActions.map(actionHtml).join('');
+
+      return `
+        <section class="section" data-project="${section.name}">
+          <header class="section-header">
+            <div class="section-title">
+              <h2 class="project-name">${section.name}</h2>
+              <span class="active-count">${section.activeCount} 活跃</span>
+            </div>
+            <button class="button open-project" type="button" data-project="${section.name}" aria-label="打开 ${section.name}">↗</button>
+          </header>
+          <div class="flow-groups">${flowGroups}${orphanActions}</div>
+          ${minorHtml(section.minor)}
+        </section>`;
+    }
+
+    function render() {
+      const visibleSections = DATA.filter((section) => {
+        if (currentFilter === 'actions') {
+          return section.flows.some((flow) => Boolean(flow.action)) || section.orphanActions.length > 0;
+        }
+        if (currentFilter === 'running') return section.flows.length > 0;
+        return true;
+      });
+      sectionsElement.innerHTML = visibleSections
+        .map(sectionHtml)
+        .join('<div class="section-separator" role="separator"></div>');
+    }
+
+    document.getElementById('refresh-button').addEventListener('click', (event) => {
+      event.stopPropagation();
+      showToast('已刷新');
+    });
+
+    document.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        currentFilter = chip.dataset.filter;
+        document.querySelectorAll('.chip').forEach((item) => {
+          item.classList.toggle('selected', item === chip);
+        });
+        render();
+      });
+    });
+
+    document.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof Element) {
+        const copyButton = target.closest('[data-copy]');
+        if (copyButton) {
+          event.stopPropagation();
+          showToast(`已复制：${copyButton.dataset.copy}`);
+          return;
+        }
+
+        const openButton = target.closest('[data-open]');
+        if (openButton) {
+          event.stopPropagation();
+          showToast(`打开浏览器：${openButton.dataset.open}`);
+          return;
+        }
+
+        const projectButton = target.closest('.open-project[data-project]');
+        if (projectButton) {
+          event.stopPropagation();
+          showToast(`打开 ${projectButton.dataset.project}`);
+          return;
+        }
+
+        const flowCard = target.closest('[data-flow]');
+        if (flowCard) {
+          showToast(`跳转到 Flow #${flowCard.dataset.flow} 的 workspace`);
+        }
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const target = event.target;
+      if (!(target instanceof Element) || !target.classList.contains('flow-card')) return;
+      event.preventDefault();
+      showToast(`跳转到 Flow #${target.dataset.flow} 的 workspace`);
+    });
+
+    render();
+  </script>
+</body>
+</html>

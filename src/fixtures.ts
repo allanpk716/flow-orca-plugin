@@ -41,6 +41,17 @@ export function normalSnapshot(): FlowPanelSnapshot {
         tickets: { completed: 0, total: 0 },
         coordinator: 'design',
         hasAction: true
+      },
+      {
+        flowId: 15,
+        title:
+          '面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔，内容容易混着看',
+        kind: 'feature',
+        stage: 'review',
+        stageStartedAt: REFRESHED_AT - 47 * 60_000,
+        tickets: { completed: 2, total: 5 },
+        coordinator: 'online',
+        hasAction: false
       }
     ],
     actions: [
@@ -70,6 +81,20 @@ export function normalSnapshot(): FlowPanelSnapshot {
         index: 2,
         progress: 'stage:design 票 0/0',
         active: true,
+        hint: null
+      },
+      {
+        flowId: 131,
+        tier: 4,
+        status: 'pr_ready',
+        text: '#131 PR 待合并 → /flow merge 131',
+        label: '#131 PR 待合并',
+        action: '/flow merge 131',
+        command: '/flow merge 131',
+        link: null,
+        index: 6,
+        progress: 'stage:pr 票 1/1',
+        active: false,
         hint: null
       }
     ],
@@ -154,8 +179,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     name: 'alpha-repo',
     path: '/repos/alpha-repo',
     mainWorkspaceId: 'ws-alpha-main',
-    flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8' },
-    activeCount: 3,
+    flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8', '15': 'ws-alpha-flow-15' },
+    activeCount: 5,
     error: null,
     model: alphaModel,
     dataGeneratedAt: null
@@ -176,7 +201,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
     refreshing: false,
     error: null,
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
-    totals: { projects: 2, actions: 2, running: 3 },
+    totals: { projects: 2, actions: 3, running: 4 },
     github: { cooldownUntil: null, throttle: null },
     projects: [alpha, proxy]
   }
@@ -221,7 +246,7 @@ export function repoFailedSnapshot(): FlowPanelSnapshot {
   }
   return {
     ...base,
-    totals: { projects: 2, actions: 2, running: 2 },
+    totals: { projects: 2, actions: 3, running: 3 },
     github: { cooldownUntil: null, throttle: null },
     projects: [base.projects[0] as ProjectSection, failed]
   }

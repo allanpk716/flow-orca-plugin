@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Flow 进度 · 色条分区</title>
+<style>
+  :root {
+    --bg: #181818;
+    --card: #1f1f1f;
+    --muted-box: #242424;
+    --hairline: #2e2e2e;
+    --text: #ececec;
+    --muted: #8b8b8b;
+    --accent: #ededed;
+    --success: #3fb950;
+    --warning: #e3a008;
+    --danger: #f0565b;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    background: var(--bg);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    padding: 4px 8px;
+    min-width: 0;
+  }
+
+  .app {
+    width: 100%;
+    padding: 12px;
+  }
+
+  .candidate {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    padding: 8px;
+  }
+
+  .summary {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .summary-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+  }
+
+  .summary-text {
+    font-size: 12.5px;
+  }
+
+  .refresh-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .refresh-label {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .chip {
+    font-size: 12.5px;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+  }
+
+  .chip.tone-warning {
+    color: var(--warning);
+  }
+
+  .chip.tone-accent {
+    color: var(--accent);
+  }
+
+  .chip.is-selected.tone-accent {
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  .chip.is-selected.tone-warning {
+    background: var(--warning);
+    color: var(--bg);
+  }
+
+  .ghost-button {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+
+  .ghost-button:hover,
+  .chip:hover {
+    background: rgba(237, 237, 237, 0.08);
+  }
+
+  .outline-button {
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text);
+    border: 1px solid var(--hairline);
+  }
+
+  .outline-button:hover {
+    background: rgba(237, 237, 237, 0.08);
+  }
+
+  .project-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .project-card {
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    padding: 8px;
+    min-width: 0;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .project-name {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .project-count {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .jump-button {
+    margin-left: auto;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12.5px;
+    padding: 4px 6px;
+  }
+
+  .jump-button:hover {
+    color: var(--text);
+    background: rgba(237, 237, 237, 0.08);
+  }
+
+  .flow-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .flow-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--muted-box);
+    border-radius: 8px;
+    padding: 8px;
+    min-width: 0;
+    cursor: pointer;
+  }
+
+  .flow-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .coordinator {
+    margin-left: auto;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .badge-accent {
+    background: rgba(237, 237, 237, 0.88);
+    color: var(--bg);
+  }
+
+  .badge-warning {
+    background: rgba(227, 160, 8, 0.14);
+    color: var(--warning);
+  }
+
+  .badge-success {
+    background: rgba(63, 185, 80, 0.14);
+    color: var(--success);
+  }
+
+  .badge-danger {
+    background: rgba(240, 86, 91, 0.14);
+    color: var(--danger);
+  }
+
+  .flow-title {
+    font-size: 14px;
+    font-weight: 500;
+    min-width: 0;
+  }
+
+  .stages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .stage {
+    font-size: 11px;
+  }
+
+  .stage-done {
+    color: var(--success);
+  }
+
+  .stage-current {
+    color: var(--warning);
+    font-weight: 600;
+  }
+
+  .stage-future {
+    color: var(--muted);
+  }
+
+  .flow-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+  }
+
+  .flow-meta-text,
+  .ticket-progress {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .attention {
+    margin-top: 8px;
+  }
+
+  .subsection-title {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .callout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .callout {
+    border-left: 2px solid var(--muted);
+    padding-left: 8px;
+    min-width: 0;
+  }
+
+  .callout-danger {
+    border-left-color: var(--danger);
+  }
+
+  .callout-warning {
+    border-left-color: var(--warning);
+  }
+
+  .callout-title {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .callout-danger .callout-title,
+  .callout-danger .callout-body {
+    color: var(--danger);
+  }
+
+  .callout-warning .callout-title,
+  .callout-warning .callout-body {
+    color: var(--warning);
+  }
+
+  .callout-body {
+    margin-top: 2px;
+    font-size: 12.5px;
+  }
+
+  .callout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .command {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--text);
+  }
+
+  .minor-group {
+    margin-top: 8px;
+  }
+
+  .minor-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .minor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .minor-text {
+    color: var(--muted);
+    font-size: 11px;
+    min-width: 0;
+  }
+
+  #toast {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    display: none;
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    padding: 8px;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: center;
+    z-index: 10;
+  }
+
+  #toast.visible {
+    display: block;
+  }
+
+  body[data-filter="actions"] [data-kind="flow"] {
+    display: none;
+  }
+
+  body[data-filter="actions"] [data-kind="minor"] {
+    display: none;
+  }
+
+  body[data-filter="actions"] .project-card[data-has-actions="0"] {
+    display: none;
+  }
+
+  body[data-filter="running"] [data-kind="attention"] {
+    display: none;
+  }
+
+  body[data-filter="running"] [data-kind="minor"] {
+    display: none;
+  }
+</style>
+</head>
+<body data-filter="all">
+<main class="app">
+  <p class="candidate">候选 C · 色条分区</p>
+  <div class="panel">
+    <section class="card summary" aria-label="Flow 进度汇总">
+      <div class="summary-top">
+        <div class="summary-text">3 个项目 · 4 件待处理 · 4 个 Flow 运行中</div>
+        <div class="refresh-group">
+          <span class="refresh-label">1秒前 刷新</span>
+          <button class="ghost-button" type="button" data-action="refresh">↻ 刷新</button>
+        </div>
+      </div>
+      <div class="chips" role="group" aria-label="筛选 Flow 状态">
+        <button class="chip tone-accent is-selected" type="button" data-action="filter" data-filter="all" aria-pressed="true">全部</button>
+        <button class="chip tone-warning" type="button" data-action="filter" data-filter="actions" aria-pressed="false">待处理 4</button>
+        <button class="chip tone-accent" type="button" data-action="filter" data-filter="running" aria-pressed="false">运行中 4</button>
+      </div>
+    </section>
+
+    <div class="project-sections">
+      <section class="project-card" data-has-actions="1" aria-labelledby="project-orca-workflow">
+        <div class="section-head">
+          <h2 class="project-name" id="project-orca-workflow">orca-workflow</h2>
+          <span class="project-count">3 活跃</span>
+          <button class="jump-button" type="button" data-action="open-project" data-project="orca-workflow" aria-label="打开 orca-workflow">↗</button>
+        </div>
+
+        <div class="flow-list">
+          <article class="flow-card" data-kind="flow" data-action="open-flow" data-flow-id="142" role="button" tabindex="0" aria-label="打开 Flow #142 的 workspace">
+            <div class="flow-top">
+              <span class="badge badge-accent">feature</span>
+              <span class="badge badge-success coordinator">在线</span>
+            </div>
+            <div class="flow-title">#142 Watch 面板在多仓库模式下按最近活动排序，并在 Coordinator 中断时给出可复制的恢复命令</div>
+            <div class="stages">
+              <span class="stage stage-done">✓ 设计</span>
+              <span class="stage stage-current">▶ 实现</span>
+              <span class="stage stage-future">审查</span>
+              <span class="stage stage-future">PR</span>
+            </div>
+            <div class="flow-meta">
+              <span class="flow-meta-text">实现 · 2 小时前</span>
+              <span class="ticket-progress">■■□□□ 2/5</span>
+            </div>
+          </article>
+
+          <article class="flow-card" data-kind="flow" data-action="open-flow" data-flow-id="138" role="button" tabindex="0" aria-label="打开 Flow #138 的 workspace">
+            <div class="flow-top">
+              <span class="badge badge-warning">fix</span>
+              <span class="badge badge-danger coordinator">已中断</span>
+            </div>
+            <div class="flow-title">#138 修复 flowctl status 在 GitHub 限流冷却期间重复请求导致额度耗尽的问题</div>
+            <div class="stages">
+              <span class="stage stage-done">✓ 诊断</span>
+              <span class="stage stage-done">✓ 实现</span>
+              <span class="stage stage-current">▶ 审查</span>
+              <span class="stage stage-future">PR</span>
+            </div>
+            <div class="flow-meta">
+              <span class="flow-meta-text">审查 · 35 分钟前</span>
+              <span class="ticket-progress">■■■ 3/3</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="attention" data-kind="attention">
+          <div class="subsection-title">需要你处理 · 3</div>
+          <div class="callout-list">
+            <div class="callout callout-danger">
+              <div class="callout-title"><span aria-hidden="true">⚠</span><span>#138 Coordinator 已中断</span></div>
+              <div class="callout-body">Coordinator 会话异常退出，恢复后从审查阶段继续</div>
+              <div class="callout-actions">
+                <span class="command">/flow resume 138</span>
+                <button class="ghost-button" type="button" data-action="copy" data-command="/flow resume 138">复制</button>
+              </div>
+            </div>
+
+            <div class="callout callout-warning">
+              <div class="callout-title"><span aria-hidden="true">⚠</span><span>#142 待人工验收</span></div>
+              <div class="callout-body">票 #145 需要在真机上验收复制按钮</div>
+              <div class="callout-actions">
+                <button class="outline-button" type="button" data-action="open-link" data-link="https://github.com/allanpk716/orca-workflow/issues/145">打开链接 ↗</button>
+              </div>
+            </div>
+
+            <div class="callout callout-warning">
+              <div class="callout-title"><span aria-hidden="true">⚠</span><span>#131 PR 待合并</span></div>
+              <div class="callout-body">PR #131 已通过审查，等你合并</div>
+              <div class="callout-actions">
+                <span class="command">/flow merge 131</span>
+                <button class="ghost-button" type="button" data-action="copy" data-command="/flow merge 131">复制</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="minor-group" data-kind="minor">
+          <div class="subsection-title">未接手 · 等待中</div>
+          <div class="minor-list">
+            <div class="minor-row">
+              <span class="minor-text">#150 状态栏在没有 Flow 时显示上次刷新时间</span>
+              <button class="ghost-button" type="button" data-action="copy" data-command="/flow start 150">复制</button>
+            </div>
+            <div class="minor-row">
+              <span class="minor-text">#151 Watch 输出支持按项目折叠，避免多仓库时刷屏</span>
+              <button class="ghost-button" type="button" data-action="copy" data-command="/flow start 151">复制</button>
+            </div>
+            <div class="minor-text">另有 2 个未接手</div>
+            <div class="minor-text">#147 Watch 支持远程主机仓库 · 等 #142 合并</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="project-card" data-has-actions="1" aria-labelledby="project-flow-orca-plugin">
+        <div class="section-head">
+          <h2 class="project-name" id="project-flow-orca-plugin">flow-orca-plugin</h2>
+          <span class="project-count">1 活跃</span>
+          <button class="jump-button" type="button" data-action="open-project" data-project="flow-orca-plugin" aria-label="打开 flow-orca-plugin">↗</button>
+        </div>
+
+        <div class="flow-list">
+          <article class="flow-card" data-kind="flow" data-action="open-flow" data-flow-id="113" role="button" tabindex="0" aria-label="打开 Flow #113 的 workspace">
+            <div class="flow-top">
+              <span class="badge badge-accent">feature</span>
+              <span class="badge badge-accent coordinator">讨论中</span>
+            </div>
+            <div class="flow-title">#113 面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔</div>
+            <div class="stages">
+              <span class="stage stage-current">▶ 设计</span>
+              <span class="stage stage-future">实现</span>
+              <span class="stage stage-future">审查</span>
+              <span class="stage stage-future">PR</span>
+            </div>
+            <div class="flow-meta">
+              <span class="flow-meta-text">设计 · 47 秒前</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="attention" data-kind="attention">
+          <div class="subsection-title">需要你处理 · 1</div>
+          <div class="callout-list">
+            <div class="callout callout-danger">
+              <div class="callout-title"><span aria-hidden="true">⚠</span><span>#113 讨论中</span></div>
+              <div class="callout-body">到 Design session 标签页参与</div>
+              <div class="callout-actions">
+                <span class="command">/flow switch term_814e5d02-7d5a-4197-869c-0056ef016398</span>
+                <button class="ghost-button" type="button" data-action="copy" data-command="/flow switch term_814e5d02-7d5a-4197-869c-0056ef016398">复制</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="project-card" data-has-actions="0" aria-labelledby="project-ssh-manager-mcp">
+        <div class="section-head">
+          <h2 class="project-name" id="project-ssh-manager-mcp">ssh-manager-mcp</h2>
+          <span class="project-count">1 活跃</span>
+          <button class="jump-button" type="button" data-action="open-project" data-project="ssh-manager-mcp" aria-label="打开 ssh-manager-mcp">↗</button>
+        </div>
+
+        <div class="flow-list">
+          <article class="flow-card" data-kind="flow" data-action="open-flow" data-flow-id="57" role="button" tabindex="0" aria-label="打开 Flow #57 的 workspace">
+            <div class="flow-top">
+              <span class="badge badge-warning">fix</span>
+              <span class="badge badge-success coordinator">在线</span>
+            </div>
+            <div class="flow-title">#57 exec_background 在 broker 重连后丢失输出</div>
+            <div class="stages">
+              <span class="stage stage-current">▶ 诊断</span>
+              <span class="stage stage-future">实现</span>
+              <span class="stage stage-future">审查</span>
+              <span class="stage stage-future">PR</span>
+            </div>
+            <div class="flow-meta">
+              <span class="flow-meta-text">诊断 · 12 分钟前</span>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  (() => {
+    const toast = document.getElementById('toast');
+    let toastTimer = null;
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('visible');
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer);
+      }
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('visible');
+        toastTimer = null;
+      }, 1500);
+    }
+
+    function setFilter(filter) {
+      document.body.dataset.filter = filter;
+      document.querySelectorAll('.chip').forEach((chip) => {
+        const selected = chip.dataset.filter === filter;
+        chip.classList.toggle('is-selected', selected);
+        chip.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      });
+    }
+
+    document.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (target === null) {
+        return;
+      }
+
+      const action = target.dataset.action;
+      if (action === 'filter') {
+        setFilter(target.dataset.filter);
+      } else if (action === 'refresh') {
+        showToast('已刷新');
+      } else if (action === 'copy') {
+        event.stopPropagation();
+        showToast(`已复制：${target.dataset.command}`);
+      } else if (action === 'open-link') {
+        event.stopPropagation();
+        showToast(`打开浏览器：${target.dataset.link}`);
+      } else if (action === 'open-flow') {
+        showToast(`跳转到 Flow #${target.dataset.flowId} 的 workspace`);
+      } else if (action === 'open-project') {
+        showToast(`打开 ${target.dataset.project}`);
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+      }
+      const target = event.target.closest('[data-action="open-flow"]');
+      if (target === null) {
+        return;
+      }
+      event.preventDefault();
+      showToast(`跳转到 Flow #${target.dataset.flowId} 的 workspace`);
+    });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Flow #113 · 候选 A · 边框卡片</title>
+<style>
+  :root {
+    --bg: #181818;
+    --card: #1f1f1f;
+    --muted: #8b8b8b;
+    --text: #ececec;
+    --accent: #ededed;
+    --success: #3fb950;
+    --warning: #e3a008;
+    --danger: #f0565b;
+    --border: #2e2e2e;
+    --muted-bg: #242424;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; cursor: pointer; }
+  .panel { width: 100%; padding: 12px 12px 64px; }
+  .variant-label {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .summary {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px;
+  }
+  .summary-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .summary-text { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
+  .refresh-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    flex: 0 1 auto;
+  }
+  .refresh-time {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow-wrap: anywhere;
+  }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .button.solid {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #000;
+    font-weight: 600;
+  }
+  .button.ghost.warning { color: var(--warning); }
+  .button.solid.warning {
+    border-color: var(--warning);
+    background: var(--warning);
+    color: #000;
+  }
+  .button.outline { border-color: var(--border); color: var(--text); }
+  .button.small { min-height: 24px; padding: 2px 7px; font-size: 11px; }
+
+  .project { margin: 12px 0 0; }
+  .project-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .project-name {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .active-count {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    width: 30px;
+    height: 26px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .flows { display: flex; flex-direction: column; gap: 8px; }
+  .flow-card {
+    display: block;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flow-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .flow-title {
+    flex: 1 1 190px;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .kind {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .kind.feature { color: #000; background: var(--accent); }
+  .kind.fix {
+    color: var(--warning);
+    background: rgba(227, 160, 8, 0.14);
+  }
+  .coordinator {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .coordinator.online { color: var(--success); background: rgba(63, 185, 80, 0.14); }
+  .coordinator.interrupted { color: var(--danger); background: rgba(240, 86, 91, 0.14); }
+  .coordinator.design { color: #000; background: var(--accent); }
+  .stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .stage {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .stage.done { color: var(--success); }
+  .stage.current {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--warning);
+    color: #000;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .meta { white-space: normal; overflow-wrap: anywhere; }
+  .ticket-progress { font-family: var(--font); white-space: normal; overflow-wrap: anywhere; }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .callout {
+    padding-left: 10px;
+    border-left: 2px solid;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .callout.danger { border-left-color: var(--danger); }
+  .callout.warning { border-left-color: var(--warning); }
+  .callout.neutral { border-left-color: var(--muted); }
+  .callout-title {
+    margin: 0;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .callout.danger .callout-title { color: var(--danger); }
+  .callout.warning .callout-title { color: var(--warning); }
+  .callout-body {
+    margin: 2px 0 0;
+    color: var(--text);
+    font-size: 12.5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .callout.danger .callout-body,
+  .callout.warning .callout-body { color: var(--danger); }
+  .callout.warning .callout-body { color: var(--warning); }
+  .action-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .command {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .minor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .minor-row:first-of-type { margin-top: 8px; }
+  .minor-row + .minor-row { margin-top: 4px; }
+  .minor-text { flex: 1 1 190px; }
+
+  .separator { height: 1px; margin: 12px 0; border: 0; background: var(--border); }
+  .hidden { display: none; }
+  .toast {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 10;
+    box-sizing: border-box;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--text);
+    font-size: 12.5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+</style>
+</head>
+<body>
+<main class="panel">
+  <p class="variant-label">候选 A · 边框卡片</p>
+
+  <section class="summary" aria-label="Flow 汇总">
+    <div class="summary-main">
+      <span class="summary-text">3 个项目 · 4 件待处理 · 4 个 Flow 运行中</span>
+      <span class="refresh-group">
+        <span class="refresh-time">1秒前 刷新</span>
+        <button class="button ghost" type="button" data-refresh>↻ 刷新</button>
+      </span>
+    </div>
+    <div class="filters" role="group" aria-label="筛选">
+      <button class="button solid" type="button" data-filter="all" aria-pressed="true">全部</button>
+      <button class="button ghost warning" type="button" data-filter="actions" aria-pressed="false">待处理 4</button>
+      <button class="button ghost" type="button" data-filter="running" aria-pressed="false">运行中 4</button>
+    </div>
+  </section>
+
+  <div id="sections"></div>
+</main>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+const sections = [
+  {
+    name: 'orca-workflow',
+    activeCount: 3,
+    flows: [
+      {
+        number: 142,
+        title: 'Watch 面板在多仓库模式下按最近活动排序，并在 Coordinator 中断时给出可复制的恢复命令',
+        kind: 'feature',
+        stages: ['设计', '实现', '审查', 'PR'],
+        currentStage: 1,
+        coordinator: { label: '在线', tone: 'success' },
+        stageTime: '实现 · 2 小时前',
+        tickets: '■■□□□ 2/5'
+      },
+      {
+        number: 138,
+        title: '修复 flowctl status 在 GitHub 限流冷却期间重复请求导致额度耗尽的问题',
+        kind: 'fix',
+        stages: ['诊断', '实现', '审查', 'PR'],
+        currentStage: 2,
+        coordinator: { label: '已中断', tone: 'danger' },
+        stageTime: '审查 · 35 分钟前',
+        tickets: '■■■ 3/3'
+      }
+    ],
+    actions: [
+      {
+        title: '#138 Coordinator 已中断',
+        body: 'Coordinator 会话异常退出，恢复后从审查阶段继续',
+        tone: 'danger',
+        command: '/flow resume 138'
+      },
+      {
+        title: '#142 待人工验收',
+        body: '票 #145 需要在真机上验收复制按钮',
+        tone: 'warning',
+        link: 'https://github.com/allanpk716/orca-workflow/issues/145'
+      },
+      {
+        title: '#131 PR 待合并',
+        body: 'PR #131 已通过审查，等你合并',
+        tone: 'warning',
+        command: '/flow merge 131'
+      }
+    ],
+    unclaimed: [
+      {
+        text: '#150 状态栏在没有 Flow 时显示上次刷新时间',
+        command: '/flow start 150'
+      },
+      {
+        text: '#151 Watch 输出支持按项目折叠，避免多仓库时刷屏',
+        command: '/flow start 151'
+      }
+    ],
+    unclaimedMore: '另有 2 个未接手',
+    waiting: ['#147 Watch 支持远程主机仓库 · 等 #142 合并']
+  },
+  {
+    name: 'flow-orca-plugin',
+    activeCount: 1,
+    flows: [
+      {
+        number: 113,
+        title: '面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔',
+        kind: 'feature',
+        stages: ['设计', '实现', '审查', 'PR'],
+        currentStage: 0,
+        coordinator: { label: '讨论中', tone: 'accent' },
+        stageTime: '设计 · 47 秒前'
+      }
+    ],
+    actions: [
+      {
+        title: '#113 讨论中',
+        body: '到 Design session 标签页参与',
+        tone: 'danger',
+        command: '/flow switch term_814e5d02-7d5a-4197-869c-0056ef016398'
+      }
+    ]
+  },
+  {
+    name: 'ssh-manager-mcp',
+    activeCount: 1,
+    flows: [
+      {
+        number: 57,
+        title: 'exec_background 在 broker 重连后丢失输出',
+        kind: 'fix',
+        stages: ['诊断', '实现', '审查', 'PR'],
+        currentStage: 0,
+        coordinator: { label: '在线', tone: 'success' },
+        stageTime: '诊断 · 12 分钟前'
+      }
+    ]
+  }
+];
+
+function stageLabel(label, state) {
+  if (state === 'done') return '✓ ' + label;
+  if (state === 'current') return '● ' + label;
+  return label;
+}
+
+function flowCard(flow) {
+  const stages = flow.stages.map((label, index) => {
+    const state = index < flow.currentStage ? 'done' : index === flow.currentStage ? 'current' : '';
+    return '<span class="stage ' + state + '">' + escapeHtml(stageLabel(label, state)) + '</span>';
+  }).join('');
+  const tickets = flow.tickets ? '<span class="ticket-progress">' + escapeHtml(flow.tickets) + '</span>' : '';
+  const coordinatorClass = flow.coordinator.tone === 'success' ? 'online' : flow.coordinator.tone === 'danger' ? 'interrupted' : 'design';
+  return '' +
+    '<button class="flow-card" type="button" data-item="running" data-flow="' + flow.number + '">' +
+      '<div class="flow-top">' +
+        '<span class="flow-title">#' + flow.number + ' ' + escapeHtml(flow.title) + '</span>' +
+        '<span class="kind ' + flow.kind + '">' + flow.kind + '</span>' +
+        '<span class="coordinator ' + coordinatorClass + '">' + escapeHtml(flow.coordinator.label) + '</span>' +
+      '</div>' +
+      '<div class="stages">' + stages + '</div>' +
+      '<div class="meta-row"><span class="meta">' + escapeHtml(flow.stageTime) + '</span>' + tickets + '</div>' +
+    '</button>';
+}
+
+function actionCallout(action) {
+  const footer = [];
+  if (action.command) {
+    footer.push('<span class="command">' + escapeHtml(action.command) + '</span>');
+    footer.push('<button class="button ghost" type="button" data-copy="' + escapeHtml(action.command) + '">复制</button>');
+  }
+  if (action.link) {
+    footer.push('<button class="button outline" type="button" data-link="' + escapeHtml(action.link) + '">打开链接 ↗</button>');
+  }
+  return '' +
+    '<article class="callout ' + action.tone + '" data-item="actions">' +
+      '<h3 class="callout-title"><span aria-hidden="true">' + (action.tone === 'danger' ? '⚠' : 'ⓘ') + '</span> ' + escapeHtml(action.title) + '</h3>' +
+      '<p class="callout-body">' + escapeHtml(action.body) + '</p>' +
+      '<div class="action-footer">' + footer.join('') + '</div>' +
+    '</article>';
+}
+
+function minorRows(section) {
+  const rows = [];
+  const unclaimed = section.unclaimed ?? [];
+  const waiting = section.waiting ?? [];
+  unclaimed.forEach(item => {
+    rows.push(
+      '<div class="minor-row" data-item="all">' +
+        '<span class="minor-text">' + escapeHtml(item.text) + '</span>' +
+        '<button class="button ghost small" type="button" data-copy="' + escapeHtml(item.command) + '">复制</button>' +
+      '</div>'
+    );
+  });
+  if (section.unclaimedMore) {
+    rows.push('<p class="minor-row" data-item="all">' + escapeHtml(section.unclaimedMore) + '</p>');
+  }
+  waiting.forEach(item => {
+    rows.push('<p class="minor-row" data-item="all">' + escapeHtml(item) + '</p>');
+  });
+  return rows.join('');
+}
+
+function sectionHtml(section, isLast) {
+  return '' +
+    '<section class="project" data-section>' +
+      '<header class="project-header">' +
+        '<h2 class="project-name">' + escapeHtml(section.name) + '</h2>' +
+        '<span class="active-count">' + section.activeCount + ' 活跃</span>' +
+        '<button class="icon-button" type="button" data-project="' + escapeHtml(section.name) + '" aria-label="打开 ' + escapeHtml(section.name) + '">↗</button>' +
+      '</header>' +
+      '<div class="flows">' + section.flows.map(flowCard).join('') + '</div>' +
+      (section.actions ? '<div class="actions">' + section.actions.map(actionCallout).join('') + '</div>' : '') +
+      minorRows(section) +
+    '</section>' +
+    (isLast ? '' : '<div class="separator" role="separator"></div>');
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+document.getElementById('sections').innerHTML = sections
+  .map((section, index) => sectionHtml(section, index === sections.length - 1))
+  .join('');
+
+let toastTimer = null;
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toast.classList.add('hidden'), 1500);
+}
+
+document.querySelectorAll('[data-filter]').forEach(button => {
+  button.addEventListener('click', () => {
+    const filter = button.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach(candidate => {
+      const selected = candidate === button;
+      candidate.classList.toggle('solid', selected);
+      candidate.classList.toggle('ghost', !selected);
+      candidate.classList.toggle('warning', candidate.dataset.filter === 'actions');
+      candidate.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-section]').forEach(section => {
+      const hasActions = Boolean(section.querySelector('[data-item="actions"]'));
+      const hasRunning = Boolean(section.querySelector('[data-item="running"]'));
+      const sectionVisible = filter === 'all' || (filter === 'actions' && hasActions) || (filter === 'running' && hasRunning);
+      section.classList.toggle('hidden', !sectionVisible);
+      section.querySelectorAll('[data-item]').forEach(item => {
+        item.classList.toggle('hidden', filter !== 'all' && item.dataset.item !== filter);
+      });
+    });
+  });
+});
+
+document.addEventListener('click', event => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    showToast('已复制：' + copyButton.dataset.copy);
+    return;
+  }
+  const linkButton = event.target.closest('[data-link]');
+  if (linkButton) {
+    showToast('打开浏览器：' + linkButton.dataset.link);
+    return;
+  }
+  const refreshButton = event.target.closest('[data-refresh]');
+  if (refreshButton) {
+    showToast('已刷新');
+    return;
+  }
+  const projectButton = event.target.closest('[data-project]');
+  if (projectButton) {
+    showToast('打开 ' + projectButton.dataset.project);
+    return;
+  }
+  const flowButton = event.target.closest('[data-flow]');
+  if (flowButton) {
+    showToast('跳转到 Flow #' + flowButton.dataset.flow + ' 的 workspace');
+  }
+});
+</script>
+</body>
+</html>
