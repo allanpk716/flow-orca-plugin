@@ -27,6 +27,8 @@ export interface StatusIo {
 
 export interface StatusModelOptions extends StatusIo {
   cleanup: boolean
+  /** The project path; flowctl binds tracker git calls to it, overriding io cwd defaults. */
+  cwd: string
 }
 
 /** One「需要你处理」action, as flowctl's statusModel returns it (field names unchanged). */

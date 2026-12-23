@@ -262,6 +262,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
             gh: io.gh,
             git: io.git,
             orca: io.orca,
+            cwd: project.path,
             cleanup: false
           })
           // A cooldown without a local snapshot is an empty model; keep the last data instead.

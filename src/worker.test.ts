@@ -491,6 +491,7 @@ test('only counts local git projects and calls statusModel per project with clea
 
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo'])
   assert.equal(statusModelCalls.length, 2)
+  assert.deepEqual(statusModelCalls.map((call) => call.cwd), ['/repos/alpha-repo', '/repos/beta-repo'])
   for (const call of statusModelCalls) {
     assert.equal(call.cleanup, false)
     assert.equal(typeof call.gh, 'function')
