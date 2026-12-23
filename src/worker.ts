@@ -20,10 +20,12 @@ import './protocol'
 import type {
   FlowPanelSnapshot,
   GithubThrottle,
+  HostError,
   SnapshotVersions,
   StatusIo,
   StatusModel,
-  StatusModelFn
+  StatusModelFn,
+  WslWorkflowVersion
 } from './protocol'
 import {
   ACTIVE_REFRESH_INTERVAL_MS,
@@ -33,6 +35,22 @@ import {
   type RefreshSelection
 } from './scheduler'
 import { PLUGIN_VERSION } from './version'
+import {
+  DEFAULT_WSL_FLOWCTL_PATH,
+  listWslEnvironments as defaultListWslEnvironments,
+  listWslRepositories as defaultListWslRepositories,
+  listWslWorktrees as defaultListWslWorktrees,
+  conciseError,
+  mapWslWorkspaces,
+  runWslStatusModel as defaultRunWslStatusModel,
+  wslProjectRecords,
+  type WslEnvironment,
+  type WslEnvironmentDiscovery,
+  type WslRepository,
+  type WslStatusRequest,
+  type WslStatusResult,
+  type WslWorktree
+} from './wsl'
 
 const STORAGE_KEY = 'flow.lastSnapshot'
 
@@ -44,6 +62,12 @@ export interface FlowWorkerDeps {
   setTimer: (callback: () => void, ms: number) => unknown
   clearTimer: (handle: unknown) => void
   copyText: (text: string) => Promise<void>
+  /** Only Windows discovers WSL sources; tests enable this on other platforms. */
+  wslEnabled: boolean
+  listWslEnvironments: () => Promise<WslEnvironmentDiscovery>
+  listWslRepositories: (environment: WslEnvironment) => Promise<WslRepository[]>
+  listWslWorktrees: (environment: WslEnvironment) => Promise<WslWorktree[]>
+  runWslStatusModel: (request: WslStatusRequest) => Promise<WslStatusResult>
 }
 
 const defaultFlowWorkerDeps: FlowWorkerDeps = {
@@ -52,7 +76,12 @@ const defaultFlowWorkerDeps: FlowWorkerDeps = {
   now: () => Date.now(),
   setTimer: (callback, ms) => setTimeout(callback, ms),
   clearTimer: (handle) => clearTimeout(handle as number),
-  copyText: defaultCopyText
+  copyText: defaultCopyText,
+  wslEnabled: process.platform === 'win32',
+  listWslEnvironments: defaultListWslEnvironments,
+  listWslRepositories: defaultListWslRepositories,
+  listWslWorktrees: defaultListWslWorktrees,
+  runWslStatusModel: defaultRunWslStatusModel
 }
 
 export interface FlowWorker {
@@ -94,9 +123,20 @@ function errorMessage(error: unknown): string {
 function githubCooldownUntil(error: unknown): number | null {
   if (typeof error !== 'object' || error === null) return null
   const candidate = error as { code?: unknown; until?: unknown }
-  return candidate.code === 'github_cooldown' && typeof candidate.until === 'number'
-    ? candidate.until
-    : null
+  if (candidate.code === 'github_cooldown' && typeof candidate.until === 'number') {
+    return candidate.until
+  }
+  // WSL flowctl failures arrive as stderr text, so recover the two useful fields from prose.
+  const message = errorMessage(error)
+  if (!/github[_\s-]?cooldown/i.test(message)) return null
+  const untilMatch = /\buntil[=: ]+(\d+)\b/i.exec(message)
+  if (untilMatch !== null) {
+    const value = Number(untilMatch[1])
+    // A ten-digit value is a Unix timestamp in seconds; shorter values are already ms.
+    return value >= 1_000_000_000 && value < 100_000_000_000 ? value * 1_000 : value
+  }
+  const isoMatch = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/i.exec(message)
+  return isoMatch === null ? null : Date.parse(isoMatch[0])
 }
 
 /** flowctl's failure answer for a version it cannot determine. */
@@ -122,6 +162,8 @@ const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
   totals: { projects: 0, actions: 0, running: 0 },
   github: { cooldownUntil: null, throttle: null },
   versions: { plugin: PLUGIN_VERSION, workflow: null },
+  wslWorkflows: [],
+  hostErrors: [],
   projects: []
 }
 
@@ -153,6 +195,8 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
   let workflowVersion: string | null = null
   /** A load failure cleared the version; the next successful load must read it again. */
   let workflowVersionNeedsReread = false
+  /** The latest flowctl version per WSL environment, including `null` when unknown. */
+  const wslWorkflowVersions = new Map<string, WslWorkflowVersion>()
   const projectStates = new Map<string, ProjectState>()
   const projectByWorkspaceId = new Map<string, string>()
   let eventSubscription: { dispose(): void } | null = null
@@ -180,6 +224,16 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     try {
       const settings = await orca.settings.get()
       const value = settings.flowctlPath
+      return typeof value === 'string' && value !== '' ? value : null
+    } catch {
+      return null
+    }
+  }
+
+  async function readConfiguredWslFlowctlPath(): Promise<string | null> {
+    try {
+      const settings = await orca.settings.get()
+      const value = settings.wslFlowctlPath
       return typeof value === 'string' && value !== '' ? value : null
     } catch {
       return null
@@ -221,11 +275,32 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     return { plugin: PLUGIN_VERSION, workflow: workflowVersion }
   }
 
+  function snapshotWslWorkflows(): WslWorkflowVersion[] {
+    return [...wslWorkflowVersions.values()].sort((left, right) =>
+      left.hostLabel.localeCompare(right.hostLabel, 'zh-Hans-CN')
+    )
+  }
+
+  function applyRefreshFailure(state: ProjectState, error: unknown): void {
+    const cooldownUntil = githubCooldownUntil(error)
+    if (cooldownUntil === null) {
+      state.error = conciseError(errorMessage(error))
+      state.cooldownUntil = null
+      state.dataGeneratedAt = null
+      return
+    }
+    state.error = null
+    state.cooldownUntil = cooldownUntil
+    state.throttle = null
+  }
+
   async function runRound(selection: RefreshSelection): Promise<void> {
     if (closed) return
     try {
       const configured = await readConfiguredFlowctlPath()
-      let loaded: LoadedFlowctl
+      const configuredWslFlowctlPath = await readConfiguredWslFlowctlPath()
+      let loaded: LoadedFlowctl | null = null
+      let localFlowctlError: string | null = null
       try {
         loaded = await deps.loadStatusModel(configured)
         // Full refreshes re-read the version every time; a partial round only does so to
@@ -237,12 +312,20 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
       } catch (error) {
         workflowVersion = null
         workflowVersionNeedsReread = true
+        localFlowctlError = errorMessage(error)
+      }
+
+      // Non-Windows keeps the v0.3 behavior. Windows continues because each WSL
+      // distribution has its own flowctl.
+      if (localFlowctlError !== null && !deps.wslEnabled) {
         await publish(
           aggregateSnapshot({
             refreshedAt: deps.now(),
-            error: { kind: 'flowctl_missing', message: errorMessage(error) },
+            error: { kind: 'flowctl_missing', message: localFlowctlError },
             flowctlPath: configured ?? DEFAULT_FLOWCTL_PATH,
             versions: snapshotVersions(),
+            wslWorkflows: [],
+            hostErrors: [],
             projects: [],
             workspaces: [],
             previous: current.projects
@@ -251,28 +334,89 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         markAttempted(selection === 'all' ? [...projectStates.keys()] : selection, deps.now())
         return
       }
-      let projectList: Awaited<ReturnType<typeof orca.host.call<'project.list'>>>
-      let workspaceList: Awaited<ReturnType<typeof orca.host.call<'workspace.list'>>>
+      let projectList: Awaited<ReturnType<typeof orca.host.call<'project.list'>>> | null = null
+      let workspaceList: Awaited<ReturnType<typeof orca.host.call<'workspace.list'>>> | null = null
+      const listErrors: string[] = []
       try {
         projectList = await orca.host.call('project.list')
+      } catch (error) {
+        listErrors.push(errorMessage(error))
+      }
+      try {
         workspaceList = await orca.host.call('workspace.list')
       } catch (error) {
-        await publish(
-          aggregateSnapshot({
-            refreshedAt: deps.now(),
-            error: { kind: 'project_list_failed', message: errorMessage(error) },
-            flowctlPath: loaded.path,
-            versions: snapshotVersions(),
-            projects: [],
-            workspaces: [],
-            previous: current.projects
-          })
-        )
-        markAttempted(selection === 'all' ? [...projectStates.keys()] : selection, deps.now())
-        return
+        listErrors.push(`workspace.list：${errorMessage(error)}`)
       }
-      const listed: ProjectRecord[] = localGitProjects(projectList.projects)
-      const workspaces: WorkspaceRecord[] = workspaceRecords(workspaceList.workspaces)
+
+      const localListed = localGitProjects(projectList?.projects ?? [])
+      let mappedWorkspaces: WorkspaceRecord[] = workspaceRecords(workspaceList?.workspaces ?? [])
+      const wslListed: ProjectRecord[] = []
+      const hostErrors: HostError[] = []
+      if (deps.wslEnabled) {
+        try {
+          const discovery = await deps.listWslEnvironments()
+          for (const diagnostic of discovery.diagnostics) orca.log(`flow wsl: ${diagnostic}`)
+          for (const environment of discovery.environments) {
+            let repositories: WslRepository[]
+            try {
+              repositories = await deps.listWslRepositories(environment)
+            } catch (error) {
+              const code = (error as { code?: unknown }).code
+              hostErrors.push({
+                hostId: environment.hostId,
+                hostLabel: environment.hostLabel,
+                message:
+                  code === 'remote_runtime_unavailable'
+                    ? '未连接：在 Orca 里连接该 WSL host 后自动恢复'
+                    : `读取项目失败：${conciseError(errorMessage(error))}`
+              })
+              wslWorkflowVersions.delete(environment.hostId)
+              continue
+            }
+
+            const projects = wslProjectRecords(environment, repositories)
+            wslListed.push(...projects)
+            if (projects.length === 0) {
+              wslWorkflowVersions.delete(environment.hostId)
+              continue
+            }
+            wslWorkflowVersions.set(environment.hostId, {
+              hostId: environment.hostId,
+              hostLabel: environment.hostLabel,
+              workflow: wslWorkflowVersions.get(environment.hostId)?.workflow ?? null
+            })
+
+            let worktrees: WslWorktree[]
+            try {
+              worktrees = await deps.listWslWorktrees(environment)
+            } catch (error) {
+              hostErrors.push({
+                hostId: environment.hostId,
+                hostLabel: environment.hostLabel,
+                message: `读取 worktree 列表失败：${conciseError(errorMessage(error))}`
+              })
+              worktrees = []
+            }
+            for (const project of projects) {
+              mappedWorkspaces = mapWslWorkspaces(mappedWorkspaces, project, worktrees)
+            }
+          }
+        } catch (error) {
+          hostErrors.push({
+            hostId: 'wsl',
+            hostLabel: 'WSL',
+            message: `读取 environment 列表失败：${conciseError(errorMessage(error))}`
+          })
+        }
+      } else {
+        wslWorkflowVersions.clear()
+      }
+
+      // `project.list` may also describe the same WSL repository on a non-local host. The
+      // local source keeps only `hostId === 'local'`, so these qualified WSL rows are the
+      // only representation and cannot render twice. Without a local flowctl, Windows
+      // projects are left out instead of each showing the same error (WSL-only setups).
+      const listed: ProjectRecord[] = [...(loaded === null ? [] : localListed), ...wslListed]
       const targets =
         selection === 'all' ? listed : listed.filter((project) => selection.has(project.projectId))
       const nextStates = new Map<string, ProjectState>()
@@ -294,32 +438,51 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         // flowctl already serves the local snapshot during cooldown. Calling it again adds
         // no information, so hold the last data until the shared cooldown recovers.
         if (state.cooldownUntil !== null && state.cooldownUntil > deps.now()) continue
-        try {
-          const io = deps.runIo(project.path)
-          const model = await loaded.statusModel({
-            gh: io.gh,
-            git: io.git,
-            orca: io.orca,
-            cwd: project.path,
-            cleanup: false
-          })
-          // A cooldown without a local snapshot is an empty model; keep the last data instead.
-          const emptyCooldown = model.cooldown != null && model.cache == null
-          if (!emptyCooldown || state.model === null) state.model = model
-          state.error = null
-          state.cooldownUntil = model.cooldown?.until ?? null
-          state.throttle = model.throttle ?? null
-          state.dataGeneratedAt = model.cache?.generatedAt ?? null
-        } catch (refreshError) {
-          const cooldownUntil = githubCooldownUntil(refreshError)
-          if (cooldownUntil === null) {
-            state.error = errorMessage(refreshError)
-            state.cooldownUntil = null
-            state.dataGeneratedAt = null
-          } else {
+        if (project.hostId !== null && project.hostId.startsWith('wsl:')) {
+          try {
+            const result = await deps.runWslStatusModel({
+              distro: project.distro ?? '',
+              projectPath: project.path,
+              flowctlPath: configuredWslFlowctlPath ?? DEFAULT_WSL_FLOWCTL_PATH
+            })
+            // A cooldown without a local snapshot is an empty model; keep the last data.
+            const emptyCooldown =
+              result.model.cooldown != null && result.model.cache == null
+            if (!emptyCooldown || state.model === null) state.model = result.model
             state.error = null
-            state.cooldownUntil = cooldownUntil
-            state.throttle = null
+            state.cooldownUntil = result.model.cooldown?.until ?? null
+            state.throttle = result.model.throttle ?? null
+            state.dataGeneratedAt = result.model.cache?.generatedAt ?? null
+            if (project.hostId !== null) {
+              const existing = wslWorkflowVersions.get(project.hostId)
+              wslWorkflowVersions.set(project.hostId, {
+                hostId: project.hostId,
+                hostLabel: project.hostLabel ?? existing?.hostLabel ?? project.hostId,
+                workflow: result.flowctlVersion
+              })
+            }
+          } catch (refreshError) {
+            applyRefreshFailure(state, refreshError)
+          }
+        } else if (loaded !== null) {
+          try {
+            const io = deps.runIo(project.path)
+            const model = await loaded.statusModel({
+              gh: io.gh,
+              git: io.git,
+              orca: io.orca,
+              cwd: project.path,
+              cleanup: false
+            })
+            // A cooldown without a local snapshot is an empty model; keep the last data.
+            const emptyCooldown = model.cooldown != null && model.cache == null
+            if (!emptyCooldown || state.model === null) state.model = model
+            state.error = null
+            state.cooldownUntil = model.cooldown?.until ?? null
+            state.throttle = model.throttle ?? null
+            state.dataGeneratedAt = model.cache?.generatedAt ?? null
+          } catch (refreshError) {
+            applyRefreshFailure(state, refreshError)
           }
         }
         state.lastAttemptAt = deps.now()
@@ -327,19 +490,29 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
       projectStates.clear()
       for (const [projectId, state] of nextStates) projectStates.set(projectId, state)
       projectByWorkspaceId.clear()
-      for (const workspace of workspaceList.workspaces) {
+      for (const workspace of mappedWorkspaces) {
         if (workspace.projectId !== null && workspace.projectId !== undefined) {
           projectByWorkspaceId.set(workspace.id, workspace.projectId)
         }
       }
+      const hasWslProjects = wslListed.length > 0
+      const flowctlMissing = localFlowctlError !== null && !hasWslProjects
+      const listError =
+        listErrors.length === 0
+          ? null
+          : { kind: 'project_list_failed' as const, message: listErrors.join('；') }
       await publish(
         aggregateSnapshot({
           refreshedAt: deps.now(),
-          error: null,
-          flowctlPath: loaded.path,
+          error: flowctlMissing
+            ? { kind: 'flowctl_missing', message: localFlowctlError ?? '' }
+            : listError,
+          flowctlPath: loaded?.path ?? configured ?? DEFAULT_FLOWCTL_PATH,
           versions: snapshotVersions(),
-          projects: snapshotInputs(),
-          workspaces,
+          wslWorkflows: snapshotWslWorkflows(),
+          hostErrors,
+          projects: flowctlMissing ? [] : snapshotInputs(),
+          workspaces: mappedWorkspaces,
           previous: current.projects
         })
       )
@@ -379,7 +552,18 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     const flowWorkspaceId =
       flowId !== undefined ? section.flowWorkspaces[String(flowId)] ?? null : null
     const workspaceId = flowWorkspaceId ?? section.mainWorkspaceId
-    if (workspaceId === null) return { opened: false }
+    if (workspaceId === null) {
+      if (section.hostLabel !== null) {
+        try {
+          await orca.host.call('notifications.show', {
+            title: `在 Orca 里打开 ${section.hostLabel} 的 ${section.name}`
+          })
+        } catch {
+          // The panel already remains usable when a best-effort notification cannot be shown.
+        }
+      }
+      return { opened: false }
+    }
     try {
       await orca.host.call('workspace.open', { workspaceId })
       return { opened: true }

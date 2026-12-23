@@ -19,6 +19,7 @@ import type {
   StatusIo
 } from './protocol'
 import { PLUGIN_VERSION } from './version'
+import { wslProjectRecords, type WslEnvironment, type WslRepository, type WslWorktree } from './wsl'
 
 interface PostedEvent {
   event: string
@@ -112,6 +113,23 @@ function activeModel(): StatusModel {
   })
 }
 
+function wslActiveModel(): StatusModel {
+  return statusModelFixture({
+    running: [
+      {
+        flowId: 11,
+        title: '修正 WSL 示例仓库构建',
+        kind: 'fix',
+        stage: 'review',
+        stageStartedAt: 500_000,
+        tickets: { completed: 2, total: 3 },
+        coordinator: 'online',
+        hasAction: false
+      }
+    ]
+  })
+}
+
 function emptyModel(): StatusModel {
   return statusModelFixture()
 }
@@ -135,6 +153,8 @@ function storedSnapshot(): FlowPanelSnapshot {
     projectId: 'p-alpha',
     name: 'alpha-repo',
     path: '/repos/alpha-repo',
+    hostLabel: null,
+    distro: null,
     mainWorkspaceId: 'ws-alpha-old',
     flowWorkspaces: {},
     activeCount: 1,
@@ -163,6 +183,8 @@ function storedSnapshot(): FlowPanelSnapshot {
     totals: { projects: 1, actions: 0, running: 1 },
     github: { cooldownUntil: null, throttle: null },
     versions: { plugin: PLUGIN_VERSION, workflow: null },
+    wslWorkflows: [],
+    hostErrors: [],
     projects: [section]
   }
 }
@@ -220,6 +242,54 @@ const WORKSPACES: WorkspaceRow[] = [
     hostId: 'local',
     path: '/repos/worktrees/other/flow-7',
     branch: 'flow-7'
+  },
+  {
+    id: 'ws-wsl29-main',
+    kind: 'worktree',
+    name: 'flow-toy-wsl29',
+    projectId: 'repo-wsl29',
+    hostId: 'wsl:ubuntu-24.04',
+    path: '/home/allan716/flow-toy-wsl29',
+    branch: 'master'
+  },
+  {
+    id: 'ws-wsl29-flow-11',
+    kind: 'worktree',
+    name: 'flow-11',
+    projectId: 'repo-wsl29',
+    hostId: 'wsl:ubuntu-24.04',
+    path: '/home/allan716/orca/workspaces/flow-toy-wsl29/flow-11',
+    branch: 'flow-11'
+  }
+]
+
+const WSL_ENVIRONMENTS: WslEnvironment[] = [
+  {
+    hostId: 'wsl:ubuntu-24.04',
+    hostLabel: 'Ubuntu-24.04 (WSL)',
+    distro: 'Ubuntu-24.04',
+    selector: '--environment "Ubuntu-24.04 (WSL)"'
+  }
+]
+
+const WSL_REPOSITORIES: WslRepository[] = [
+  {
+    id: 'repo-wsl29',
+    path: '/home/allan716/flow-toy-wsl29',
+    displayName: 'flow-toy-wsl29'
+  }
+]
+
+const WSL_WORKTREES: WslWorktree[] = [
+  {
+    repoId: 'repo-wsl29',
+    path: '/home/allan716/flow-toy-wsl29',
+    branch: 'refs/heads/master'
+  },
+  {
+    repoId: 'repo-wsl29',
+    path: '/home/allan716/orca/workspaces/flow-toy-wsl29/flow-11',
+    branch: 'refs/heads/flow-11'
   }
 ]
 
@@ -238,6 +308,8 @@ interface WorkerHarness {
   timers: FakeTimer[]
   modelsByPath: Map<string, () => StatusModel | Promise<StatusModel>>
   maxStatusModelConcurrency: { value: number }
+  wslEnvironmentCalls: string[]
+  wslStatusRequests: { distro: string; projectPath: string; flowctlPath: string }[]
 }
 
 interface HarnessOptions {
@@ -253,6 +325,13 @@ interface HarnessOptions {
   modelsByPath?: Map<string, () => StatusModel | Promise<StatusModel>>
   /** False for tests that need to observe activation before the first refresh settles. */
   waitForInitialRefresh?: boolean
+  /** Enables the Windows-only WSL source in dependency-injected tests. */
+  wslEnabled?: boolean
+  wslEnvironments?: WslEnvironment[]
+  wslRepositoriesByHostId?: Map<string, WslRepository[]>
+  wslWorktreesByHostId?: Map<string, WslWorktree[]>
+  wslModelsByPath?: Map<string, () => StatusModel | Promise<StatusModel>>
+  wslStatusErrorsByPath?: Map<string, () => Error>
 }
 
 interface DeferredModel {
@@ -280,6 +359,19 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
     ])
   const maxStatusModelConcurrency = { value: 0 }
   let statusModelInFlight = 0
+  const wslEnvironmentCalls: string[] = []
+  const wslStatusRequests: {
+    distro: string
+    projectPath: string
+    flowctlPath: string
+  }[] = []
+  const wslEnvironments = options.wslEnvironments ?? WSL_ENVIRONMENTS
+  const wslRepositoriesByHostId =
+    options.wslRepositoriesByHostId ?? new Map([[WSL_ENVIRONMENTS[0]?.hostId ?? '', WSL_REPOSITORIES]])
+  const wslWorktreesByHostId =
+    options.wslWorktreesByHostId ?? new Map([[WSL_ENVIRONMENTS[0]?.hostId ?? '', WSL_WORKTREES]])
+  const wslModelsByPath =
+    options.wslModelsByPath ?? new Map([['/home/allan716/flow-toy-wsl29', wslActiveModel]])
   const runIo = (projectPath: string): StatusIo => {
     const gh = (async () => '') as StatusIo['gh']
     projectByGh.set(gh, projectPath)
@@ -338,6 +430,31 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
     clearTimer: (handle: unknown) => {
       const index = timers.findIndex((entry) => entry.handle === handle)
       if (index !== -1) timers.splice(index, 1)
+    },
+    wslEnabled: options.wslEnabled === true,
+    listWslEnvironments: async () => ({ environments: wslEnvironments, diagnostics: [] }),
+    listWslRepositories: async (environment) => {
+      wslEnvironmentCalls.push(`repo:${environment.hostId}`)
+      const repositories = wslRepositoriesByHostId.get(environment.hostId)
+      if (repositories === undefined) {
+        const error = new Error('repo list failed') as Error & { code?: string }
+        error.code = 'remote_runtime_unavailable'
+        throw error
+      }
+      return repositories
+    },
+    listWslWorktrees: async (environment) =>
+      wslWorktreesByHostId.get(environment.hostId) ?? [],
+    runWslStatusModel: async (request) => {
+      wslStatusRequests.push(request)
+      const failure = options.wslStatusErrorsByPath?.get(request.projectPath)?.()
+      if (failure !== undefined) throw failure
+      const factory = wslModelsByPath.get(request.projectPath)
+      if (factory === undefined) throw new Error(`unexpected WSL project path ${request.projectPath}`)
+      return {
+        model: await factory(),
+        flowctlVersion: 'orca-workflow v1.3.0-15-gabcdef1 (abcdef1)'
+      }
     }
   })
   const host = mockHost({
@@ -362,6 +479,9 @@ async function mountFlowWorker(options: HarnessOptions = {}): Promise<WorkerHarn
     timers,
     modelsByPath,
     maxStatusModelConcurrency
+    ,
+    wslEnvironmentCalls,
+    wslStatusRequests
   }
 }
 
@@ -635,6 +755,47 @@ test('only counts local git projects and calls statusModel per project with clea
   await worker.deactivate()
 })
 
+test('adds WSL projects on Windows with host labels and workspace mappings', async () => {
+  const { worker, host, wslStatusRequests } = await mountFlowWorker({ wslEnabled: true })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.equal(fresh.error, null)
+  const wsl = fresh.projects.find((section) => section.projectId === 'wsl:ubuntu-24.04|repo-wsl29')
+  assert.ok(wsl !== undefined)
+  assert.equal(wsl.name, 'flow-toy-wsl29')
+  assert.equal(wsl.hostLabel, 'Ubuntu-24.04 (WSL)')
+  assert.equal(wsl.distro, 'Ubuntu-24.04')
+  assert.equal(wsl.path, '/home/allan716/flow-toy-wsl29')
+  assert.equal(wsl.mainWorkspaceId, 'ws-wsl29-main')
+  assert.deepEqual(wsl.flowWorkspaces, { '11': 'ws-wsl29-flow-11' })
+  assert.deepEqual(wsl.model, wslActiveModel())
+  assert.deepEqual(fresh.wslWorkflows, [
+    {
+      hostId: 'wsl:ubuntu-24.04',
+      hostLabel: 'Ubuntu-24.04 (WSL)',
+      workflow: 'orca-workflow v1.3.0-15-gabcdef1 (abcdef1)'
+    }
+  ])
+  assert.deepEqual(wslStatusRequests, [
+    {
+      distro: 'Ubuntu-24.04',
+      projectPath: '/home/allan716/flow-toy-wsl29',
+      flowctlPath: '~/.claude/skills/flow/flowctl.mjs'
+    }
+  ])
+
+  const opened: { workspaceId: string }[] = []
+  host.respond('workspace.open', (params: { workspaceId: string }) => {
+    opened.push(params)
+    return { opened: true }
+  })
+  assert.deepEqual(await worker.request('flow.open', { projectId: wsl.projectId, flowId: 11 }), {
+    opened: true
+  })
+  assert.deepEqual(opened, [{ workspaceId: 'ws-wsl29-flow-11' }])
+  await worker.deactivate()
+})
+
 test('reports flowctl_missing with the attempted path when the loader fails', async () => {
   const { worker, host } = await mountFlowWorker({
     loadStatusModel: async () => {
@@ -653,6 +814,163 @@ test('reports flowctl_missing with the attempted path when the loader fails', as
     false
   )
   assert.deepEqual(fresh.versions, { plugin: PLUGIN_VERSION, workflow: null })
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('keeps WSL projects refreshing when Windows local flowctl is missing', async () => {
+  const { worker, host, ioPaths, wslStatusRequests } = await mountFlowWorker({
+    wslEnabled: true,
+    loadStatusModelError: () => new Error('import failed: not a module')
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.equal(fresh.error, null)
+  assert.equal(fresh.flowctlPath, DEFAULT_FLOWCTL_PATH)
+  const wsl = fresh.projects.find((section) => section.hostLabel === 'Ubuntu-24.04 (WSL)')
+  assert.ok(wsl !== undefined)
+  assert.deepEqual(wsl.model, wslActiveModel())
+  // Without a local flowctl, Windows projects stay out of the panel instead of erroring.
+  assert.equal(
+    fresh.projects.some((section) => section.projectId === 'p-alpha'),
+    false
+  )
+  assert.deepEqual(ioPaths, [])
+  assert.equal(wslStatusRequests.length, 1)
+  assert.equal(
+    host.calls.some((call) => call.method === 'project.list'),
+    true
+  )
+  await worker.deactivate()
+})
+
+test('reports an unavailable WSL environment without blocking other projects', async () => {
+  const disconnected = {
+    hostId: 'wsl:ubuntu-24.04-2',
+    hostLabel: 'Ubuntu-24.04-2 (WSL)',
+    distro: 'Ubuntu-24.04-2',
+    selector: '--environment "Ubuntu-24.04-2 (WSL)"'
+  }
+  const { worker, wslStatusRequests } = await mountFlowWorker({
+    wslEnabled: true,
+    wslEnvironments: [...WSL_ENVIRONMENTS, disconnected]
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.deepEqual(fresh.hostErrors, [
+    {
+      hostId: 'wsl:ubuntu-24.04-2',
+      hostLabel: 'Ubuntu-24.04-2 (WSL)',
+      message: '未连接：在 Orca 里连接该 WSL host 后自动恢复'
+    }
+  ])
+  assert.equal(fresh.projects.some((section) => section.projectId === 'wsl:ubuntu-24.04|repo-wsl29'), true)
+  assert.equal(fresh.projects.some((section) => section.projectId.startsWith('wsl:ubuntu-24.04-2|')), false)
+  assert.equal(wslStatusRequests.length, 1)
+  await worker.deactivate()
+})
+
+test('does not call WSL dependencies outside Windows', async () => {
+  const { worker, wslEnvironmentCalls, wslStatusRequests } = await mountFlowWorker({
+    wslEnabled: false
+  })
+
+  assert.deepEqual(wslEnvironmentCalls, [])
+  assert.deepEqual(wslStatusRequests, [])
+  assert.deepEqual(postedSnapshots(worker)[0]?.wslWorkflows, [])
+  await worker.deactivate()
+})
+
+test('shows a WSL project error when flowctl is missing inside the distribution', async () => {
+  const { worker } = await mountFlowWorker({
+    wslEnabled: true,
+    wslStatusErrorsByPath: new Map([
+      ['/home/allan716/flow-toy-wsl29', () => new Error('WSL 里未找到 orca-workflow（路径 ~/.claude/skills/flow/flowctl.mjs）')]
+    ])
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  const wsl = fresh.projects.find((section) => section.projectId === 'wsl:ubuntu-24.04|repo-wsl29')
+  assert.ok(wsl !== undefined)
+  assert.equal(wsl.error, 'WSL 里未找到 orca-workflow（路径 ~/.claude/skills/flow/flowctl.mjs）')
+  assert.equal(wsl.model, null)
+  assert.equal(fresh.error, null)
+  await worker.deactivate()
+})
+
+test('parses GitHub cooldown text from a failed WSL status call', async () => {
+  const { worker } = await mountFlowWorker({
+    wslEnabled: true,
+    wslStatusErrorsByPath: new Map([
+      ['/home/allan716/flow-toy-wsl29', () => new Error('github cooldown until 30000')]
+    ])
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.deepEqual(fresh.github, { cooldownUntil: 30_000, throttle: null })
+  assert.equal(
+    fresh.projects.some((section) => section.projectId === 'wsl:ubuntu-24.04|repo-wsl29'),
+    false
+  )
+  await worker.deactivate()
+})
+
+test('does not duplicate a WSL project that project.list also reports', async () => {
+  const duplicated: ProjectRow = {
+    id: 'repo-wsl29',
+    name: 'flow-toy-wsl29',
+    kind: 'git',
+    hostId: 'wsl:ubuntu-24.04',
+    path: '/home/allan716/flow-toy-wsl29'
+  }
+  const { worker } = await mountFlowWorker({
+    wslEnabled: true,
+    projects: [...PROJECTS, duplicated]
+  })
+
+  const fresh = postedSnapshots(worker)[0]
+  assert.equal(
+    fresh.projects.filter((section) => section.path === '/home/allan716/flow-toy-wsl29').length,
+    1
+  )
+  assert.equal(
+    fresh.projects.find((section) => section.path === '/home/allan716/flow-toy-wsl29')?.projectId,
+    'wsl:ubuntu-24.04|repo-wsl29'
+  )
+  await worker.deactivate()
+})
+
+test('notifies instead of failing when a WSL project has no Orca workspace', async () => {
+  const { worker, host } = await mountFlowWorker({
+    wslEnabled: true,
+    wslRepositoriesByHostId: new Map([
+      [
+        'wsl:ubuntu-24.04',
+        [
+          {
+            id: 'repo-no-ws',
+            path: '/home/allan716/flow-no-workspace',
+            displayName: 'flow-no-workspace'
+          }
+        ]
+      ]
+    ]),
+    wslWorktreesByHostId: new Map([['wsl:ubuntu-24.04', []]]),
+    wslModelsByPath: new Map([['/home/allan716/flow-no-workspace', activeModel]])
+  })
+  const notifications: { title: string }[] = []
+  host.respond('notifications.show', (params: { title: string }) => {
+    notifications.push(params)
+    return { delivered: true }
+  })
+
+  assert.deepEqual(
+    await worker.request('flow.open', { projectId: 'wsl:ubuntu-24.04|repo-no-ws' }),
+    { opened: false }
+  )
+  assert.deepEqual(notifications, [
+    { title: '在 Orca 里打开 Ubuntu-24.04 (WSL) 的 flow-no-workspace' }
+  ])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

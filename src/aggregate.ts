@@ -5,7 +5,8 @@ import type {
   PanelErrorKind,
   ProjectSection,
   SnapshotVersions,
-  StatusModel
+  StatusModel,
+  WslWorkflowVersion
 } from './protocol'
 import { PLUGIN_VERSION } from './version'
 
@@ -15,6 +16,8 @@ export interface ProjectRecord {
   path: string
   kind: 'git' | 'folder'
   hostId: string | null
+  hostLabel: string | null
+  distro: string | null
   hidden: boolean
 }
 
@@ -24,6 +27,7 @@ export interface WorkspaceRecord {
   projectId: string | null
   path: string
   branch: string | null
+  hostId: string | null
 }
 
 export interface ProjectRefreshInput {
@@ -44,6 +48,8 @@ export interface AggregateOptions {
   error: { kind: PanelErrorKind; message: string } | null
   flowctlPath: string | null
   versions: SnapshotVersions
+  wslWorkflows: WslWorkflowVersion[]
+  hostErrors: FlowPanelSnapshot['hostErrors']
   projects: ProjectRefreshInput[]
   workspaces: WorkspaceRecord[]
   /** The previous snapshot's sections, for keeping the last model on failure. */
@@ -70,6 +76,10 @@ function compareByName(
   return left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true })
 }
 
+function failureRank(section: { model: StatusModel | null }): number {
+  return section.model !== null && isActiveModel(section.model) ? 0 : 1
+}
+
 export function localGitProjects(
   projects: readonly {
     id: string
@@ -88,6 +98,8 @@ export function localGitProjects(
       path: project.path,
       kind: project.kind,
       hostId: project.hostId,
+      hostLabel: null,
+      distro: null,
       hidden: project.hidden === true
     }))
     .sort(compareByName)
@@ -100,6 +112,7 @@ export function workspaceRecords(
     projectId?: string | null
     path: string
     branch: string | null
+    hostId?: string | null
   }[]
 ): WorkspaceRecord[] {
   return workspaces
@@ -108,7 +121,8 @@ export function workspaceRecords(
       kind: workspace.kind,
       projectId: workspace.projectId ?? null,
       path: workspace.path,
-      branch: workspace.branch
+      branch: workspace.branch,
+      hostId: workspace.hostId ?? null
     }))
     .sort((left, right) => left.id.localeCompare(right.id))
 }
@@ -134,6 +148,8 @@ function buildSection(
     projectId: project.projectId,
     name: project.name,
     path: project.path,
+    hostLabel: project.hostLabel,
+    distro: project.distro,
     mainWorkspaceId: main?.id ?? null,
     flowWorkspaces,
     activeCount: keptModel === null ? 0 : activeCountOf(keptModel),
@@ -172,7 +188,8 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
       (section) =>
         section.error !== null || (section.model !== null && isActiveModel(section.model))
     )
-    .sort(compareByName)
+    // Projects with Flows come before refresh failures, so errors never push them off-screen.
+    .sort((left, right) => failureRank(left) - failureRank(right) || compareByName(left, right))
   const totals = {
     projects: sections.length,
     actions: sections.reduce((sum, section) => sum + (section.model?.actions.length ?? 0), 0),
@@ -185,6 +202,8 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
     flowctlPath: options.flowctlPath,
     totals,
     versions: options.versions,
+    wslWorkflows: options.wslWorkflows,
+    hostErrors: options.hostErrors,
     github: summarizeGithub(options.projects, options.refreshedAt),
     projects: sections
   }
@@ -240,6 +259,38 @@ function parseVersions(value: unknown): SnapshotVersions | null {
   return { plugin: PLUGIN_VERSION, workflow: value.workflow ?? null }
 }
 
+function parseWslWorkflows(value: unknown): WslWorkflowVersion[] | null {
+  if (value === null || value === undefined) return []
+  if (!Array.isArray(value)) return null
+  const parsed: WslWorkflowVersion[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    if (typeof entry.hostId !== 'string') return null
+    if (typeof entry.hostLabel !== 'string') return null
+    if (entry.workflow !== null && typeof entry.workflow !== 'string') return null
+    parsed.push({ hostId: entry.hostId, hostLabel: entry.hostLabel, workflow: entry.workflow ?? null })
+  }
+  return parsed
+}
+
+function parseHostErrors(value: unknown): FlowPanelSnapshot['hostErrors'] | null {
+  if (value === null || value === undefined) return []
+  if (!Array.isArray(value)) return null
+  const parsed: FlowPanelSnapshot['hostErrors'] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    if (typeof entry.hostId !== 'string') return null
+    if (typeof entry.hostLabel !== 'string') return null
+    if (typeof entry.message !== 'string') return null
+    parsed.push({
+      hostId: entry.hostId,
+      hostLabel: entry.hostLabel,
+      message: entry.message
+    })
+  }
+  return parsed
+}
+
 /** Reads back a stored snapshot, or null when it does not have the contract's shape. */
 export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
   if (!isRecord(value)) return null
@@ -259,11 +310,29 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
   if (!Array.isArray(projects)) return null
   const versions = parseVersions(value.versions)
   if (versions === null) return null
+  const wslWorkflows = parseWslWorkflows(value.wslWorkflows)
+  if (wslWorkflows === null) return null
+  const hostErrors = parseHostErrors(value.hostErrors)
+  if (hostErrors === null) return null
   for (const section of projects) {
     if (!isRecord(section)) return null
     if (typeof section.projectId !== 'string') return null
     if (typeof section.name !== 'string') return null
     if (typeof section.path !== 'string') return null
+    if (
+      section.hostLabel !== undefined &&
+      section.hostLabel !== null &&
+      typeof section.hostLabel !== 'string'
+    ) {
+      return null
+    }
+    if (
+      section.distro !== undefined &&
+      section.distro !== null &&
+      typeof section.distro !== 'string'
+    ) {
+      return null
+    }
     if (section.mainWorkspaceId !== null && typeof section.mainWorkspaceId !== 'string') return null
     if (!isRecord(section.flowWorkspaces)) return null
     if (typeof section.activeCount !== 'number') return null
@@ -281,9 +350,13 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
     ...(value as unknown as FlowPanelSnapshot),
     refreshing: false,
     versions,
+    wslWorkflows,
+    hostErrors,
     github: parseGithubStatus(value.github),
     projects: projects.map((section) => ({
       ...(section as unknown as ProjectSection),
+      hostLabel: section.hostLabel ?? null,
+      distro: section.distro ?? null,
       dataGeneratedAt: section.dataGeneratedAt ?? null
     }))
   }

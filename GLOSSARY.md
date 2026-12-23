@@ -1,6 +1,6 @@
 # Flow Orca 插件
 
-orca-workflow 的伴生 Orca 插件：在一个侧边栏面板里只读展示本机多个仓库的 Flow 状态。Flow、Flow ID、Coordinator、Gate、Watch、Ticket、Stage 等术语以 orca-workflow 的 `GLOSSARY.md` 为准，本文件只收插件自己的词。
+orca-workflow 的伴生 Orca 插件：在一个侧边栏面板里只读展示本机和 Windows 已连接 WSL environment 中多个仓库的 Flow 状态。Flow、Flow ID、Coordinator、Gate、Watch、Ticket、Stage 等术语以 orca-workflow 的 `GLOSSARY.md` 为准，本文件只收插件自己的词。
 
 ## Language
 
@@ -9,7 +9,7 @@ orca-workflow 的伴生 Orca 插件：在一个侧边栏面板里只读展示本
 _Avoid_: 看板, dashboard（终端里的看板叫 Watch）
 
 **项目分节**:
-面板里一个仓库对应的一节，节头是项目名、活跃数和跳转入口，下面是该仓库的 Flow 组块、未接手行和等待中行。
+面板里一个仓库对应的一节，节头是项目名、（WSL 项目的 environment 标签）、活跃数和跳转入口，下面是该仓库的 Flow 组块、未接手行和等待中行。
 _Avoid_: 项目卡片, repo 卡
 
 **Flow 卡片**:
@@ -32,6 +32,10 @@ _Avoid_: 有效仓库
 本机已注册、但当前没有 Flow 也没有 action 的 git 仓库；不显示，只低频探测是否变为活跃仓库。
 _Avoid_: 沉睡仓库, 不活跃仓库
 
+**WSL environment**:
+Orca for Windows 里 `kind: "environment"`、`id` 以 `wsl:` 开头的 environment host。插件用 Orca CLI 枚举其中的 git 项目，并在对应发行版内运行 flowctl。
+_Avoid_: WSL 插件宿主
+
 **GitHub 冷却**:
 GitHub 整机限流冷却。冷却期间面板不再调用该仓库的 `statusModel`，继续展示本地快照，并显示恢复时间。
 _Avoid_: 断网, 仓库暂停
@@ -45,5 +49,5 @@ GitHub 冷却中本地快照的生成时间（`cache.generatedAt`）；没有快
 _Avoid_: 刷新时间
 
 **版本页脚**:
-面板最底部的一行灰字，显示本插件的版本和本机 orca-workflow 的版本（与 `/flow version` 同一口径）；只反映本机已装的版本，不表示是否有新版本可更新。
+面板最底部的灰字，显示本插件的版本、本机 orca-workflow 的版本，以及每个有项目的 WSL environment 的 flowctl 版本；只反映已装的版本，不表示是否有新版本可更新。
 _Avoid_: 关于页, 更新提示

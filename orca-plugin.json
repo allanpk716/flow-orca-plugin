@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "flow",
   "name": "Flow 进度",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "在一个侧边栏面板里只读查看多个仓库的 orca-workflow Flow 进度。",
   "engines": {
     "orca": ">=1.4.259"
@@ -46,6 +46,13 @@
         "key": "flowctlPath",
         "title": "flowctl.mjs 路径",
         "description": "orca-workflow 的 flowctl.mjs 位置；留空时自动解析 ~/.claude/skills/flow/flowctl.mjs。",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "wslFlowctlPath",
+        "title": "WSL 里 flowctl.mjs 路径",
+        "description": "每个 WSL 发行版里的 flowctl.mjs 位置；留空时默认使用 ~/.claude/skills/flow/flowctl.mjs。",
         "type": "string",
         "default": ""
       }

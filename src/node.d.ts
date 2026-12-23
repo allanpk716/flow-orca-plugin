@@ -12,7 +12,7 @@ declare module 'node:child_process' {
 
   export interface ChildProcess {
     stdin: {
-      end(data?: string): void
+      end(data?: string | Buffer): void
       on(event: 'error', listener: (error: Error) => void): void
     }
     stdout: ReadableStream
@@ -55,4 +55,16 @@ declare module 'node:url' {
 declare const process: {
   execPath: string
   env: Record<string, string | undefined>
+  platform: string
+  cwd(): string
+}
+
+declare interface Buffer {
+  readonly length: number
+}
+
+declare const Buffer: {
+  from(bytes: readonly number[]): Buffer
+  from(text: string, encoding: 'utf8' | 'utf16le'): Buffer
+  concat(parts: readonly Buffer[]): Buffer
 }

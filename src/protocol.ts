@@ -99,6 +99,20 @@ export interface SnapshotVersions {
   workflow: string | null
 }
 
+/** A WSL environment's flowctl version, shown in the footer next to the local one. */
+export interface WslWorkflowVersion {
+  hostId: string
+  hostLabel: string
+  workflow: string | null
+}
+
+/** An environment-level failure that does not block projects on other hosts. */
+export interface HostError {
+  hostId: string
+  hostLabel: string
+  message: string
+}
+
 /** flowctl `statusModel`'s return structure, unchanged. */
 export interface StatusModel {
   actions: StatusAction[]
@@ -140,6 +154,10 @@ export interface FlowPanelSnapshot {
   github: GithubStatus
   /** The versions the footer at the panel's bottom shows. */
   versions: SnapshotVersions
+  /** WSL environment versions; empty on non-Windows and older snapshots. */
+  wslWorkflows: WslWorkflowVersion[]
+  /** Environment-level failures, rendered as section-level notices. */
+  hostErrors: HostError[]
   /** Active repositories only, sorted by project name. */
   projects: ProjectSection[]
 }
@@ -148,6 +166,10 @@ export interface ProjectSection {
   projectId: string
   name: string
   path: string
+  /** Environment name for WSL projects; null for this machine. */
+  hostLabel: string | null
+  /** WSL distribution used to run flowctl; null for this machine. */
+  distro: string | null
   mainWorkspaceId: string | null
   /** String(flowId) -> workspaceId of the `flow-<id>` worktree. */
   flowWorkspaces: Record<string, string>
