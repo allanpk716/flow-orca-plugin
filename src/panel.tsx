@@ -92,6 +92,20 @@ function summaryText(current: FlowPanelSnapshot): string {
   return `${projects} 个项目 · ${actions} 件待处理 · ${running} 个 Flow 运行中`
 }
 
+function clockText(at: number): string {
+  return new Date(at).toLocaleTimeString('sv-SE', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+function throttleIntervalText(intervalMs: number): string {
+  const seconds = Math.ceil(intervalMs / 1000)
+  if (!Number.isFinite(seconds) || seconds < 1) return '?'
+  return seconds < 60 ? `${seconds} 秒` : `${Math.ceil(seconds / 60)} 分钟`
+}
+
 function filterCount(current: FlowPanelSnapshot, key: SnapshotFilter): number | null {
   return key === 'all' ? null : current.totals[key]
 }
@@ -167,6 +181,26 @@ function SummaryBar({ current }: { current: FlowPanelSnapshot }) {
         </Row>
       </Stack>
     </Card>
+  )
+}
+
+function GithubStatusNotice({ current }: { current: FlowPanelSnapshot }) {
+  const github = current.github
+  if (github?.cooldownUntil != null) {
+    return (
+      <Callout tone="warning" icon="warning">
+        {`GitHub 限流冷却中，${clockText(github.cooldownUntil)} 恢复`}
+      </Callout>
+    )
+  }
+  const throttle = github?.throttle
+  if (throttle == null) return null
+  return (
+    <Callout tone="neutral">
+      {`GitHub 额度偏低（剩 ${Math.floor(throttle.percent)}%，${clockText(
+        throttle.resetAt
+      )} 重置），刷新放慢到每 ${throttleIntervalText(throttle.intervalMs)}`}
+    </Callout>
   )
 }
 
@@ -413,6 +447,11 @@ function ProjectSectionView({ section }: { section: ProjectSection }) {
         <Row gap="xs" align="center">
           <Text weight="semibold">{section.name}</Text>
           <Text muted size="xs">{`${section.activeCount} 活跃`}</Text>
+          {section.dataGeneratedAt != null ? (
+            <Text muted size="xs">
+              {`数据生成于 ${clockText(section.dataGeneratedAt)}`}
+            </Text>
+          ) : null}
         </Row>
         <IconButton
           key={`open-project-${section.projectId}`}
@@ -509,6 +548,7 @@ export default function Panel() {
   return (
     <Stack gap="md">
       <SummaryBar current={current} />
+      <GithubStatusNotice current={current} />
       {current.error?.kind === 'project_list_failed' ? (
         <Callout tone="warning" icon="warning">
           <Stack gap="xs">

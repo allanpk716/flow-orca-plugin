@@ -1,12 +1,15 @@
-// Refresh scheduling: active repositories poll on the Watch cadence, idle ones are only
-// probed, agent events refresh one project after a debounce, and rounds never overlap.
+// Refresh scheduling: active repositories poll at their (possibly throttled) cadence, idle
+// ones are only probed, GitHub cooldowns hold a project until recovery, agent events are
+// debounced and rate-limited, and rounds never overlap.
 
-/** Active repositories (a Flow, an action, or a refresh error) refresh on the Watch cadence. */
-export const ACTIVE_REFRESH_INTERVAL_MS = 30_000
+/** Active repositories refresh at least this often; throttle advice can only slow them down. */
+export const ACTIVE_REFRESH_INTERVAL_MS = 60_000
 /** Idle repositories are only probed, to spare the GitHub API quota. */
 export const IDLE_PROBE_INTERVAL_MS = 300_000
 /** `agent.status.changed` bursts are debounced per project before triggering a refresh. */
 export const EVENT_DEBOUNCE_MS = 2_000
+/** One project never refreshes twice from agent events within this window. */
+export const EVENT_MIN_INTERVAL_MS = 15_000
 
 /** What one round refreshes: exactly these projects, or every project after re-listing them. */
 export type RefreshSelection = ReadonlySet<string> | 'all'
@@ -16,8 +19,10 @@ export interface ProjectScheduleState {
   projectId: string
   /** When the last round that selected this project completed; null when none has yet. */
   lastAttemptAt: number | null
-  /** Active repositories get the short cadence; idle ones the long probe. */
-  active: boolean
+  /** Worker-computed cadence: active, adaptive when throttled, or the idle probe. */
+  intervalMs: number
+  /** A GitHub cooldown's recovery timestamp; no refresh may start before it. */
+  holdUntil: number | null
 }
 
 export interface RefreshSchedulerOptions {
@@ -32,7 +37,9 @@ export class RefreshScheduler {
   private readonly options: RefreshSchedulerOptions
   private readonly states = new Map<string, ProjectScheduleState>()
   private readonly pendingProjects = new Set<string>()
+  private readonly pendingEventProjects = new Set<string>()
   private readonly debounceTimers = new Map<string, unknown>()
+  private readonly eventTimers = new Map<string, unknown>()
   private pendingAll = false
   private running = false
   private stopped = false
@@ -76,16 +83,19 @@ export class RefreshScheduler {
     void this.runRound(new Set(known))
   }
 
-  /** Debounces an agent event for one project, then asks for exactly that project's refresh. */
+  /** Debounces an agent event, then applies that project's 15 second refresh minimum. */
   onAgentStatusChanged(projectId: string): void {
     if (this.stopped || !this.states.has(projectId)) return
+    // A deferred or running-merged event is already going to refresh this project.
+    // Later events in the same window merge into it instead of scheduling another debounce.
+    if (this.eventTimers.has(projectId) || this.pendingEventProjects.has(projectId)) return
     const previous = this.debounceTimers.get(projectId)
     if (previous !== undefined) this.options.clearTimer(previous)
     this.debounceTimers.set(
       projectId,
       this.options.setTimer(() => {
         this.debounceTimers.delete(projectId)
-        this.requestRefresh([projectId])
+        this.requestEventRefresh(projectId)
       }, EVENT_DEBOUNCE_MS)
     )
   }
@@ -96,7 +106,10 @@ export class RefreshScheduler {
     this.cancelTick()
     for (const handle of this.debounceTimers.values()) this.options.clearTimer(handle)
     this.debounceTimers.clear()
+    for (const handle of this.eventTimers.values()) this.options.clearTimer(handle)
+    this.eventTimers.clear()
     this.pendingProjects.clear()
+    this.pendingEventProjects.clear()
     this.pendingAll = false
   }
 
@@ -121,7 +134,58 @@ export class RefreshScheduler {
       void this.runRound(selection)
       return
     }
+    if (this.pendingEventProjects.size > 0) {
+      const projectIds = [...this.pendingEventProjects]
+      this.pendingEventProjects.clear()
+      const now = this.options.now()
+      const eligible = new Set<string>()
+      for (const projectId of projectIds) {
+        const state = this.states.get(projectId)
+        if (state === undefined) continue
+        if (state.holdUntil !== null && state.holdUntil > now) continue
+        const eligibleAt = (state.lastAttemptAt ?? 0) + EVENT_MIN_INTERVAL_MS
+        if (eligibleAt > now) {
+          this.scheduleEventTimer(projectId, eligibleAt - now)
+          continue
+        }
+        eligible.add(projectId)
+      }
+      if (eligible.size > 0) {
+        void this.runRound(eligible)
+        return
+      }
+    }
     this.scheduleTick()
+  }
+
+  private requestEventRefresh(projectId: string): void {
+    if (this.stopped) return
+    if (this.eventTimers.has(projectId)) return
+    const state = this.states.get(projectId)
+    if (state === undefined) return
+    const now = this.options.now()
+    if (state.holdUntil !== null && state.holdUntil > now) return
+    const eligibleAt = (state.lastAttemptAt ?? 0) + EVENT_MIN_INTERVAL_MS
+    if (eligibleAt > now) {
+      this.scheduleEventTimer(projectId, eligibleAt - now)
+      return
+    }
+    if (this.running) {
+      this.pendingEventProjects.add(projectId)
+      return
+    }
+    void this.runRound(new Set([projectId]))
+  }
+
+  private scheduleEventTimer(projectId: string, delay: number): void {
+    if (this.stopped || this.eventTimers.has(projectId)) return
+    this.eventTimers.set(
+      projectId,
+      this.options.setTimer(() => {
+        this.eventTimers.delete(projectId)
+        this.requestEventRefresh(projectId)
+      }, Math.max(0, delay))
+    )
   }
 
   private cancelTick(): void {
@@ -166,8 +230,8 @@ export class RefreshScheduler {
   }
 
   private nextDueAt(state: ProjectScheduleState): number {
-    if (state.lastAttemptAt === null) return 0
-    return state.lastAttemptAt + (state.active ? ACTIVE_REFRESH_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS)
+    const cadenceAt = (state.lastAttemptAt ?? 0) + state.intervalMs
+    return Math.max(cadenceAt, state.holdUntil ?? 0)
   }
 
   private dueProjectIds(): Set<string> {

@@ -1,7 +1,13 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
+import { parseSnapshot } from './aggregate'
 import {
   emptySnapshot,
   flowctlMissingSnapshot,
+  githubCooldownSnapshot,
+  githubThrottleSnapshot,
+  GITHUB_COOLDOWN_UNTIL,
+  GITHUB_DATA_GENERATED_AT,
+  GITHUB_THROTTLE_RESET_AT,
   normalSnapshot,
   projectListFailedSnapshot,
   repoFailedSnapshot
@@ -18,6 +24,14 @@ function snapshotHost(snapshot: FlowPanelSnapshot, requests: Record<string, unkn
       'flow.refresh': () => snapshot,
       ...requests
     }
+  })
+}
+
+function clockText(at: number): string {
+  return new Date(at).toLocaleTimeString('sv-SE', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit'
   })
 }
 
@@ -288,6 +302,41 @@ test('shows the empty state when no project is active', async () => {
   assert.equal(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('shows the GitHub cooldown banner and cached data generation time', async () => {
+  const view = await mount(panel, { host: snapshotHost(githubCooldownSnapshot()) })
+
+  assert.ok(view.find({ text: `GitHub 限流冷却中，${clockText(GITHUB_COOLDOWN_UNTIL)} 恢复` }))
+  assert.ok(view.find({ text: `数据生成于 ${clockText(GITHUB_DATA_GENERATED_AT)}` }))
+  assert.equal(view.find({ text: 'GitHub 额度偏低' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('shows the GitHub throttle notice when there is no cooldown', async () => {
+  const view = await mount(panel, { host: snapshotHost(githubThrottleSnapshot()) })
+
+  assert.ok(
+    view.find({
+      text: `GitHub 额度偏低（剩 12%，${clockText(GITHUB_THROTTLE_RESET_AT)} 重置），刷新放慢到每 3 分钟`
+    })
+  )
+  assert.equal(view.find({ text: 'GitHub 限流冷却中' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('parses legacy snapshots without GitHub metadata', () => {
+  const legacy = normalSnapshot() as unknown as Record<string, unknown>
+  delete legacy.github
+  const projects = legacy.projects as Record<string, unknown>[]
+  for (const section of projects) delete section.dataGeneratedAt
+
+  const parsed = parseSnapshot(legacy)
+  if (parsed === null) throw new Error('legacy snapshot should parse')
+  assert.deepEqual(parsed.github, { cooldownUntil: null, throttle: null })
+  assert.equal(parsed.projects[0]?.dataGeneratedAt, null)
 })
 
 test('shows the flowctl missing error with the path', async () => {

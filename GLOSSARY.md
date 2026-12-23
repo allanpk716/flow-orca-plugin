@@ -21,9 +21,21 @@ _Avoid_: 任务卡
 _Avoid_: 待办, todo
 
 **活跃仓库**:
-当前至少有一个 `flow:active` / `flow:ready` Flow 或一条 action 的仓库；面板只为活跃仓库显示项目分节。
+最近一次成功的 `statusModel` 里至少有一个 `flow:active` / `flow:ready` Flow 或一条 action 的仓库；面板只为活跃仓库显示项目分节。刷新失败本身不会把仓库变成活跃。
 _Avoid_: 有效仓库
 
 **空闲仓库**:
 本机已注册、但当前没有 Flow 也没有 action 的 git 仓库；不显示，只低频探测是否变为活跃仓库。
 _Avoid_: 沉睡仓库, 不活跃仓库
+
+**GitHub 冷却**:
+GitHub 整机限流冷却。冷却期间面板不再调用该仓库的 `statusModel`，继续展示本地快照，并显示恢复时间。
+_Avoid_: 断网, 仓库暂停
+
+**GitHub 节流**:
+GitHub 额度偏低时 flowctl 返回的刷新建议。活跃仓库刷新间隔取 60 秒与建议间隔中的较大值。
+_Avoid_: 限速, 退避
+
+**数据生成时间**:
+GitHub 冷却中本地快照的生成时间（`cache.generatedAt`）；没有快照时不显示。
+_Avoid_: 刷新时间

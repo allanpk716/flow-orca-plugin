@@ -7,11 +7,17 @@ function statusModelFixture(overrides?: Partial<StatusModel>): StatusModel {
     unclaimed: { items: [], more: 0, mergeFirst: [], error: null },
     waiting: { items: [], more: 0, error: null },
     completed: [],
+    cooldown: null,
+    cache: null,
+    throttle: null,
     ...overrides
   }
 }
 
 const REFRESHED_AT = 1_766_000_000_000
+export const GITHUB_DATA_GENERATED_AT = REFRESHED_AT - 2 * 60_000
+export const GITHUB_COOLDOWN_UNTIL = REFRESHED_AT + 10 * 60_000
+export const GITHUB_THROTTLE_RESET_AT = REFRESHED_AT + 30 * 60_000
 
 export function normalSnapshot(): FlowPanelSnapshot {
   const alphaModel = statusModelFixture({
@@ -151,7 +157,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     flowWorkspaces: { '7': 'ws-alpha-flow-7', '8': 'ws-alpha-flow-8' },
     activeCount: 3,
     error: null,
-    model: alphaModel
+    model: alphaModel,
+    dataGeneratedAt: null
   }
   const proxy: ProjectSection = {
     projectId: 'p-proxy',
@@ -161,7 +168,8 @@ export function normalSnapshot(): FlowPanelSnapshot {
     flowWorkspaces: {},
     activeCount: 1,
     error: null,
-    model: proxyModel
+    model: proxyModel,
+    dataGeneratedAt: null
   }
   return {
     refreshedAt: REFRESHED_AT,
@@ -169,6 +177,7 @@ export function normalSnapshot(): FlowPanelSnapshot {
     error: null,
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 2, actions: 2, running: 3 },
+    github: { cooldownUntil: null, throttle: null },
     projects: [alpha, proxy]
   }
 }
@@ -180,6 +189,7 @@ export function emptySnapshot(): FlowPanelSnapshot {
     error: null,
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
+    github: { cooldownUntil: null, throttle: null },
     projects: []
   }
 }
@@ -191,6 +201,7 @@ export function flowctlMissingSnapshot(): FlowPanelSnapshot {
     error: { kind: 'flowctl_missing', message: '无法读取 /Users/demo/.claude/skills/flow/flowctl.mjs' },
     flowctlPath: '~/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
+    github: { cooldownUntil: null, throttle: null },
     projects: []
   }
 }
@@ -205,12 +216,47 @@ export function repoFailedSnapshot(): FlowPanelSnapshot {
     flowWorkspaces: {},
     activeCount: 0,
     error: 'gh 请求超时',
-    model: null
+    model: null,
+    dataGeneratedAt: null
   }
   return {
     ...base,
     totals: { projects: 2, actions: 2, running: 2 },
+    github: { cooldownUntil: null, throttle: null },
     projects: [base.projects[0] as ProjectSection, failed]
+  }
+}
+
+export function githubCooldownSnapshot(): FlowPanelSnapshot {
+  const snapshot = normalSnapshot()
+  const alpha = snapshot.projects[0]
+  if (alpha?.model == null) throw new Error('missing alpha model')
+  alpha.model.cooldown = { until: GITHUB_COOLDOWN_UNTIL }
+  alpha.model.cache = { generatedAt: GITHUB_DATA_GENERATED_AT }
+  alpha.model.throttle = null
+  alpha.dataGeneratedAt = GITHUB_DATA_GENERATED_AT
+  return {
+    ...snapshot,
+    github: {
+      cooldownUntil: GITHUB_COOLDOWN_UNTIL,
+      throttle: null
+    }
+  }
+}
+
+export function githubThrottleSnapshot(): FlowPanelSnapshot {
+  const snapshot = normalSnapshot()
+  return {
+    ...snapshot,
+    github: {
+      cooldownUntil: null,
+      throttle: {
+        intervalMs: 180_000,
+        bucket: 'core',
+        percent: 12,
+        resetAt: GITHUB_THROTTLE_RESET_AT
+      }
+    }
   }
 }
 
@@ -221,6 +267,7 @@ export function projectListFailedSnapshot(): FlowPanelSnapshot {
     error: { kind: 'project_list_failed', message: 'host unavailable' },
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
+    github: { cooldownUntil: null, throttle: null },
     projects: []
   }
 }

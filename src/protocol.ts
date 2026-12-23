@@ -75,6 +75,20 @@ export interface WaitingItem {
   waitingOn: number[]
 }
 
+/** flowctl's GitHub quota advice, only present while the remaining quota is low. */
+export interface GithubThrottle {
+  intervalMs: number
+  bucket: string
+  percent: number
+  resetAt: number
+}
+
+/** The panel-level summary of GitHub cooldown / throttle state. */
+export interface GithubStatus {
+  cooldownUntil: number | null
+  throttle: GithubThrottle | null
+}
+
 /** flowctl `statusModel`'s return structure, unchanged. */
 export interface StatusModel {
   actions: StatusAction[]
@@ -91,6 +105,12 @@ export interface StatusModel {
     error: string | null
   }
   completed: string[]
+  /** Whole-machine GitHub rate-limit cooldown, in milliseconds. */
+  cooldown?: { until: number } | null
+  /** Local snapshot metadata; non-null only while GitHub is cooling down. */
+  cache?: { generatedAt: number } | null
+  /** flowctl's suggested refresh interval when GitHub quota is low. */
+  throttle?: GithubThrottle | null
 }
 
 export type StatusModelFn = (options: StatusModelOptions) => Promise<StatusModel>
@@ -106,6 +126,8 @@ export interface FlowPanelSnapshot {
   /** The path the loader resolved (or attempted), for the flowctl-missing error. */
   flowctlPath: string | null
   totals: { projects: number; actions: number; running: number }
+  /** GitHub rate-limit state summarized across projects. */
+  github: GithubStatus
   /** Active repositories only, sorted by project name. */
   projects: ProjectSection[]
 }
@@ -122,6 +144,8 @@ export interface ProjectSection {
   /** Why this round's refresh failed; `model` keeps the last successful result. */
   error: string | null
   model: StatusModel | null
+  /** The cached GitHub snapshot's generation time, in milliseconds. */
+  dataGeneratedAt: number | null
 }
 
 declare module 'orca' {

@@ -39,6 +39,9 @@ orca plugin install /path/to/flow-orca-plugin
 
 - 本插件是 [orca-workflow](https://github.com/allanpk716/orca-workflow) 的伴生插件：
   只读展示 Flow 状态，不执行任何 `/flow` 写命令；数据来自同一个 `statusModel`。
+- 刷新节奏：活跃仓库每 60 秒刷新；GitHub 额度偏低时按 flowctl 的 `throttle.intervalMs`
+  放慢（不低于 60 秒）；整机 GitHub 限流冷却中暂停对应仓库请求，到恢复时间后继续，
+  并继续展示本地快照数据。`agent.status.changed` 触发的单仓库刷新至少间隔 15 秒。
 - **终端 Watch 不受影响**：`/flow watch` 照常可用。手机版 Orca 不支持插件面板，在手机
   上请继续用终端 Watch 看进度。
 - 第一版只覆盖本机（local host）注册且未隐藏的 git 项目；远程主机上的仓库后续再支持。
@@ -48,7 +51,7 @@ orca plugin install /path/to/flow-orca-plugin
 
 ```sh
 orca plugin types . --json
-npx -p typescript tsc -p .
+npx -p typescript tsc -p . --noEmit
 orca plugin test . --json
 orca plugin validate . --json
 orca plugin check . --json
@@ -66,6 +69,7 @@ orca plugin shot . --scenario normal --panel flow --width 420
 orca plugin shot . --scenario empty --panel flow --width 420
 orca plugin shot . --scenario flowctl-missing --panel flow --width 420
 orca plugin shot . --scenario repo-failed --panel flow --width 420
+orca plugin shot . --scenario github-cooldown --panel flow --width 420
 ```
 
 安装后的真机面板和状态栏：

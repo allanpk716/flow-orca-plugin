@@ -12,8 +12,20 @@ import {
 import { copyText as defaultCopyText } from './clipboard'
 import { DEFAULT_FLOWCTL_PATH, loadStatusModel as defaultLoadStatusModel, runIo as defaultRunIo } from './flowctl'
 import './protocol'
-import type { FlowPanelSnapshot, StatusIo, StatusModel, StatusModelFn } from './protocol'
-import { RefreshScheduler, type ProjectScheduleState, type RefreshSelection } from './scheduler'
+import type {
+  FlowPanelSnapshot,
+  GithubThrottle,
+  StatusIo,
+  StatusModel,
+  StatusModelFn
+} from './protocol'
+import {
+  ACTIVE_REFRESH_INTERVAL_MS,
+  IDLE_PROBE_INTERVAL_MS,
+  RefreshScheduler,
+  type ProjectScheduleState,
+  type RefreshSelection
+} from './scheduler'
 
 const STORAGE_KEY = 'flow.lastSnapshot'
 
@@ -52,16 +64,35 @@ interface ProjectState {
   error: string | null
   /** When the last round that selected this project completed; null before the first attempt. */
   lastAttemptAt: number | null
+  /** The latest GitHub cooldown recovery time from a successful model or cooldown error. */
+  cooldownUntil: number | null
+  /** flowctl's latest low-quota refresh advice. */
+  throttle: GithubThrottle | null
+  /** The latest cached GitHub snapshot generation time. */
+  dataGeneratedAt: number | null
 }
 
-/** A project with a Flow, an action, or a refresh error is active; the rest are idle. */
+/** Activity comes only from the most recent successful model; refresh errors cannot activate it. */
 function isProjectActive(state: ProjectState): boolean {
-  if (state.error !== null) return true
   return state.model !== null && (state.model.running.length > 0 || state.model.actions.length > 0)
+}
+
+function refreshIntervalMs(state: ProjectState): number {
+  if (!isProjectActive(state)) return IDLE_PROBE_INTERVAL_MS
+  const suggestedMs = state.throttle?.intervalMs ?? 0
+  return Math.max(ACTIVE_REFRESH_INTERVAL_MS, suggestedMs)
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function githubCooldownUntil(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null) return null
+  const candidate = error as { code?: unknown; until?: unknown }
+  return candidate.code === 'github_cooldown' && typeof candidate.until === 'number'
+    ? candidate.until
+    : null
 }
 
 const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
@@ -70,6 +101,7 @@ const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
   error: null,
   flowctlPath: null,
   totals: { projects: 0, actions: 0, running: 0 },
+  github: { cooldownUntil: null, throttle: null },
   projects: []
 }
 
@@ -136,7 +168,8 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
       states.push({
         projectId: state.project.projectId,
         lastAttemptAt: state.lastAttemptAt,
-        active: isProjectActive(state)
+        intervalMs: refreshIntervalMs(state),
+        holdUntil: state.cooldownUntil
       })
     }
     scheduler.syncProjects(states)
@@ -153,7 +186,10 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     return [...projectStates.values()].map((state) => ({
       project: state.project,
       model: state.model,
-      error: state.error
+      error: state.error,
+      cooldownUntil: state.cooldownUntil,
+      throttle: state.throttle,
+      dataGeneratedAt: state.dataGeneratedAt
     }))
   }
 
@@ -208,23 +244,44 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
           project,
           model: previous?.model ?? null,
           error: previous?.error ?? null,
-          lastAttemptAt: previous?.lastAttemptAt ?? null
+          lastAttemptAt: previous?.lastAttemptAt ?? null,
+          cooldownUntil: previous?.cooldownUntil ?? null,
+          throttle: previous?.throttle ?? null,
+          dataGeneratedAt: previous?.dataGeneratedAt ?? null
         })
       }
       for (const project of targets) {
         const state = nextStates.get(project.projectId)
         if (state === undefined) continue
+        // flowctl already serves the local snapshot during cooldown. Calling it again adds
+        // no information, so hold the last data until the shared cooldown recovers.
+        if (state.cooldownUntil !== null && state.cooldownUntil > deps.now()) continue
         try {
           const io = deps.runIo(project.path)
-          state.model = await loaded.statusModel({
+          const model = await loaded.statusModel({
             gh: io.gh,
             git: io.git,
             orca: io.orca,
             cleanup: false
           })
+          // A cooldown without a local snapshot is an empty model; keep the last data instead.
+          const emptyCooldown = model.cooldown != null && model.cache == null
+          if (!emptyCooldown || state.model === null) state.model = model
           state.error = null
+          state.cooldownUntil = model.cooldown?.until ?? null
+          state.throttle = model.throttle ?? null
+          state.dataGeneratedAt = model.cache?.generatedAt ?? null
         } catch (refreshError) {
-          state.error = errorMessage(refreshError)
+          const cooldownUntil = githubCooldownUntil(refreshError)
+          if (cooldownUntil === null) {
+            state.error = errorMessage(refreshError)
+            state.cooldownUntil = null
+            state.dataGeneratedAt = null
+          } else {
+            state.error = null
+            state.cooldownUntil = cooldownUntil
+            state.throttle = null
+          }
         }
         state.lastAttemptAt = deps.now()
       }

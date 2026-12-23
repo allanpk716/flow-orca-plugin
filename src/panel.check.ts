@@ -5,6 +5,7 @@ import { defineCheck } from 'orca/testing'
 import {
   emptySnapshot,
   flowctlMissingSnapshot,
+  githubCooldownSnapshot,
   normalSnapshot,
   repoFailedSnapshot
 } from './fixtures'
@@ -29,6 +30,12 @@ export default defineCheck({
   'repo-failed': {
     requests: {
       'flow.getState': () => repoFailedSnapshot(),
+      'flow.open': () => ({ opened: true })
+    }
+  },
+  'github-cooldown': {
+    requests: {
+      'flow.getState': () => githubCooldownSnapshot(),
       'flow.open': () => ({ opened: true })
     }
   }

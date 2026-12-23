@@ -59,6 +59,9 @@ function statusModelFixture(overrides?: Partial<StatusModel>): StatusModel {
     unclaimed: { items: [], more: 0, mergeFirst: [], error: null },
     waiting: { items: [], more: 0, error: null },
     completed: [],
+    cooldown: null,
+    cache: null,
+    throttle: null,
     ...overrides
   }
 }
@@ -146,7 +149,8 @@ function storedSnapshot(): FlowPanelSnapshot {
           hasAction: false
         }
       ]
-    })
+    }),
+    dataGeneratedAt: null
   }
   return {
     refreshedAt: 1_000,
@@ -154,6 +158,7 @@ function storedSnapshot(): FlowPanelSnapshot {
     error: null,
     flowctlPath: '/old/flowctl.mjs',
     totals: { projects: 1, actions: 0, running: 1 },
+    github: { cooldownUntil: null, throttle: null },
     projects: [section]
   }
 }
@@ -656,23 +661,23 @@ test('reports a failed copy with the command text', async () => {
   await worker.deactivate()
 })
 
-test('refreshes active repositories every 30 seconds and leaves idle ones alone', async () => {
+test('refreshes active repositories every 60 seconds and leaves idle ones alone', async () => {
   const { worker, timers, currentTime, ioPaths } = await mountFlowWorker()
   assert.equal(timers.length, 1)
-  assert.equal(timers[0]?.ms, 30_000)
+  assert.equal(timers[0]?.ms, 60_000)
 
-  currentTime.value = 32_000
+  currentTime.value = 62_000
   timers[0]?.callback()
   await until(() => postedSnapshots(worker).length >= 2)
   await until(() => timers.length === 1)
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/alpha-repo'])
-  assert.equal(timers[0]?.ms, 30_000)
+  assert.equal(timers[0]?.ms, 60_000)
 
   await worker.deactivate()
   assert.equal(timers.length, 0)
 })
 
-test('probes an idle repository every 5 minutes, then follows the 30 second cadence once active', async () => {
+test('probes an idle repository every 5 minutes, then follows the 60 second cadence once active', async () => {
   const { worker, timers, currentTime, ioPaths, modelsByPath } = await mountFlowWorker({
     projects: [PROJECTS[0] as ProjectRow],
     modelsByPath: new Map<string, () => StatusModel>([['/repos/beta-repo', emptyModel]])
@@ -690,13 +695,155 @@ test('probes an idle repository every 5 minutes, then follows the 30 second cade
   const active = postedSnapshots(worker)[1]
   assert.equal(active.projects.length, 1)
   assert.deepEqual(active.totals, { projects: 1, actions: 1, running: 2 })
-  assert.equal(timers[0]?.ms, 30_000)
+  assert.equal(timers[0]?.ms, 60_000)
 
   await worker.deactivate()
   assert.equal(timers.length, 0)
 })
 
-test('refreshes only the project behind an agent status change after a 2 second debounce', async () => {
+test('uses flowctl throttle advice instead of the 60 second active cadence', async () => {
+  const model = activeModel()
+  model.throttle = {
+    intervalMs: 180_000,
+    bucket: 'core',
+    percent: 12,
+    resetAt: 30_000
+  }
+  const { worker, timers } = await mountFlowWorker({
+    modelsByPath: new Map<string, () => StatusModel>([
+      ['/repos/alpha-repo', () => model],
+      ['/repos/beta-repo', emptyModel]
+    ])
+  })
+
+  assert.equal(timers.length, 1)
+  assert.equal(timers[0]?.ms, 180_000)
+
+  await worker.deactivate()
+  assert.equal(timers.length, 0)
+})
+
+test('holds scheduled, manual, and agent-triggered refreshes during GitHub cooldown', async () => {
+  const model = activeModel()
+  model.cooldown = { until: 30_000 }
+  model.cache = { generatedAt: 1_000 }
+  model.throttle = null
+  const { worker, timers, currentTime, ioPaths, modelsByPath } = await mountFlowWorker({
+    projects: [PROJECTS[1] as ProjectRow],
+    modelsByPath: new Map<string, () => StatusModel>([['/repos/alpha-repo', () => model]])
+  })
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo'])
+  assert.deepEqual(postedSnapshots(worker)[0]?.github, { cooldownUntil: 30_000, throttle: null })
+
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'ws-alpha-main',
+    paneKey: 'pane-alpha',
+    state: 'working',
+    receivedAt: 3_000
+  })
+  const debounce = timers.find((timer) => timer.ms === 2_000)
+  assert.ok(debounce !== undefined)
+  currentTime.value = 5_000
+  debounce.callback()
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo'])
+
+  await worker.request('flow.refresh')
+  await until(() => postedSnapshots(worker).length >= 2)
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo'])
+
+  model.cooldown = null
+  model.cache = null
+  modelsByPath.set('/repos/alpha-repo', () => model)
+  await until(() => timers.length === 1)
+  currentTime.value = 62_000
+  timers[0]?.callback()
+  await until(() => postedSnapshots(worker).length >= 3)
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/alpha-repo'])
+  assert.deepEqual(postedSnapshots(worker)[2]?.github, { cooldownUntil: null, throttle: null })
+
+  await worker.deactivate()
+  assert.equal(timers.length, 0)
+})
+
+test('keeps the last data when a cooldown model has no local snapshot', async () => {
+  const { worker, modelsByPath } = await mountFlowWorker()
+  modelsByPath.set('/repos/alpha-repo', () => statusModelFixture({ cooldown: { until: 30_000 } }))
+  await worker.request('flow.refresh')
+  await until(() => postedSnapshots(worker).length >= 2)
+  assert.equal(postedSnapshots(worker)[1]?.projects.find((s) => s.projectId === 'p-alpha')?.activeCount, 2)
+  await worker.deactivate()
+})
+test('treats github_cooldown errors as cooldown instead of project failures', async () => {
+  const { worker, timers, currentTime, statusModelCalls, modelsByPath } = await mountFlowWorker()
+  assert.equal(statusModelCalls.length, 2)
+  modelsByPath.set('/repos/alpha-repo', () => {
+    throw { code: 'github_cooldown', until: 30_000 }
+  })
+
+  currentTime.value = 3_000
+  await worker.request('flow.refresh')
+  await until(() => postedSnapshots(worker).length >= 2)
+  assert.equal(statusModelCalls.length, 4)
+  const cooling = postedSnapshots(worker)[1]
+  assert.deepEqual(cooling?.github, { cooldownUntil: 30_000, throttle: null })
+  assert.equal(cooling?.projects.find((section) => section.projectId === 'p-alpha')?.error, null)
+
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'ws-alpha-main',
+    paneKey: 'pane-alpha',
+    state: 'working',
+    receivedAt: 4_000
+  })
+  const debounce = timers.find((timer) => timer.ms === 2_000)
+  assert.ok(debounce !== undefined)
+  currentTime.value = 6_000
+  debounce.callback()
+  assert.equal(statusModelCalls.length, 4)
+
+  modelsByPath.set('/repos/alpha-repo', activeModel)
+  currentTime.value = 31_000
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'ws-alpha-main',
+    paneKey: 'pane-alpha',
+    state: 'working',
+    receivedAt: 31_000
+  })
+  const recovered = timers.find((timer) => timer.ms === 2_000)
+  assert.ok(recovered !== undefined)
+  currentTime.value = 33_000
+  recovered.callback()
+  await until(() => postedSnapshots(worker).length >= 3)
+  assert.equal(statusModelCalls.length, 5)
+  assert.deepEqual(postedSnapshots(worker)[2]?.github, { cooldownUntil: null, throttle: null })
+
+  await worker.deactivate()
+  assert.equal(timers.length, 0)
+})
+
+test('keeps ordinary errors on the cadence of the last successful model', async () => {
+  const firstFailure = await mountFlowWorker({
+    projects: [PROJECTS[0] as ProjectRow],
+    modelsByPath: new Map<string, () => StatusModel>([
+      ['/repos/beta-repo', () => {
+        throw new Error('gh unavailable')
+      }]
+    ])
+  })
+  assert.equal(firstFailure.timers[0]?.ms, 300_000)
+  await firstFailure.worker.deactivate()
+
+  const laterFailure = await mountFlowWorker()
+  laterFailure.modelsByPath.set('/repos/alpha-repo', () => {
+    throw new Error('gh unavailable')
+  })
+  laterFailure.currentTime.value = 3_000
+  await laterFailure.worker.request('flow.refresh')
+  await until(() => postedSnapshots(laterFailure.worker).length >= 2)
+  assert.equal(laterFailure.timers[0]?.ms, 60_000)
+  await laterFailure.worker.deactivate()
+})
+
+test('refreshes only the project behind an agent status change after the debounce and minimum interval', async () => {
   const { worker, timers, currentTime, ioPaths } = await mountFlowWorker()
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo'])
 
@@ -713,13 +860,62 @@ test('refreshes only the project behind an agent status change after a 2 second 
   const debounce = timers.find((timer) => timer.ms === 2_000)
   assert.ok(debounce !== undefined)
 
-  currentTime.value = 5_000
+  currentTime.value = 20_000
   debounce.callback()
   await until(() => postedSnapshots(worker).length >= 2)
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/beta-repo'])
   const refreshed = postedSnapshots(worker)[1]
-  assert.equal(refreshed.refreshedAt, 5_000)
+  assert.equal(refreshed.refreshedAt, 20_000)
   assert.equal(refreshed.error, null)
+
+  await worker.deactivate()
+  assert.equal(timers.length, 0)
+})
+
+test('defers and collapses agent events inside the 15 second minimum interval', async () => {
+  const { worker, timers, currentTime, ioPaths } = await mountFlowWorker()
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo'])
+
+  await worker.emit('agent.status.changed', {
+    workspaceId: null,
+    workspaceListId: 'ws-beta-main',
+    paneKey: 'pane-beta',
+    state: 'working',
+    receivedAt: 3_000
+  })
+  const firstDebounce = timers.find((timer) => timer.ms === 2_000)
+  assert.ok(firstDebounce !== undefined)
+  currentTime.value = 5_000
+  firstDebounce.callback()
+  const deferred = timers.find((timer) => timer.ms === 12_000)
+  assert.ok(deferred !== undefined)
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo'])
+
+  await worker.emit('agent.status.changed', {
+    workspaceId: null,
+    workspaceListId: 'ws-beta-main',
+    paneKey: 'pane-beta',
+    state: 'working',
+    receivedAt: 6_000
+  })
+  assert.equal(timers.filter((timer) => timer.ms === 2_000).length, 0)
+  assert.equal(timers.filter((timer) => timer.ms === 12_000).length, 1)
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo'])
+
+  currentTime.value = 16_000
+  await worker.emit('agent.status.changed', {
+    workspaceId: null,
+    workspaceListId: 'ws-beta-main',
+    paneKey: 'pane-beta',
+    state: 'working',
+    receivedAt: 16_000
+  })
+  assert.equal(timers.filter((timer) => timer.ms === 2_000).length, 0)
+
+  currentTime.value = 17_000
+  deferred.callback()
+  await until(() => postedSnapshots(worker).length >= 2)
+  assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/beta-repo'])
 
   await worker.deactivate()
   assert.equal(timers.length, 0)
@@ -737,7 +933,7 @@ test('maps agent status changes through workspaceId when workspaceListId is abse
   const debounce = timers.find((timer) => timer.ms === 2_000)
   assert.ok(debounce !== undefined)
 
-  currentTime.value = 5_000
+  currentTime.value = 20_000
   debounce.callback()
   await until(() => postedSnapshots(worker).length >= 2)
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/alpha-repo'])
@@ -776,7 +972,7 @@ test('collapses a burst of agent status changes into one refresh', async () => {
   })
   assert.equal(timers.filter((timer) => timer.ms === 2_000).length, 1)
 
-  currentTime.value = 6_000
+  currentTime.value = 20_000
   second.callback()
   await until(() => postedSnapshots(worker).length >= 2)
   assert.deepEqual(ioPaths, ['/repos/alpha-repo', '/repos/beta-repo', '/repos/beta-repo'])
@@ -799,21 +995,21 @@ test('stops pending event debounces on deactivate', async () => {
   assert.equal(timers.length, 0)
 })
 
-test('retries in full every 30 seconds while flowctl is missing', async () => {
+test('retries in full every 60 seconds while flowctl is missing', async () => {
   const { worker, timers, currentTime } = await mountFlowWorker({
     loadStatusModel: async () => {
       throw new Error('import failed: not a module')
     }
   })
   assert.equal(timers.length, 1)
-  assert.equal(timers[0]?.ms, 30_000)
+  assert.equal(timers[0]?.ms, 60_000)
 
-  currentTime.value = 32_000
+  currentTime.value = 62_000
   timers[0]?.callback()
   await until(() => postedSnapshots(worker).length >= 2)
   assert.equal(postedSnapshots(worker)[1]?.error?.kind, 'flowctl_missing')
   await until(() => timers.length === 1)
-  assert.equal(timers[0]?.ms, 30_000)
+  assert.equal(timers[0]?.ms, 60_000)
 
   await worker.deactivate()
   assert.equal(timers.length, 0)

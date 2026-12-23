@@ -1,5 +1,7 @@
 import type {
   FlowPanelSnapshot,
+  GithubStatus,
+  GithubThrottle,
   PanelErrorKind,
   ProjectSection,
   StatusModel
@@ -27,6 +29,12 @@ export interface ProjectRefreshInput {
   /** This round's model, or null when its statusModel call failed. */
   model: StatusModel | null
   error: string | null
+  /** This project's latest GitHub cooldown recovery time. */
+  cooldownUntil: number | null
+  /** This project's latest low-quota refresh advice. */
+  throttle: GithubThrottle | null
+  /** This project's cached snapshot generation time. */
+  dataGeneratedAt: number | null
 }
 
 export interface AggregateOptions {
@@ -127,8 +135,30 @@ function buildSection(
     flowWorkspaces,
     activeCount: keptModel === null ? 0 : activeCountOf(keptModel),
     error,
-    model: keptModel
+    model: keptModel,
+    dataGeneratedAt: input.dataGeneratedAt
   }
+}
+
+function summarizeGithub(
+  projects: readonly ProjectRefreshInput[],
+  refreshedAt: number
+): GithubStatus {
+  let cooldownUntil: number | null = null
+  for (const input of projects) {
+    if (input.cooldownUntil !== null && input.cooldownUntil > refreshedAt) {
+      cooldownUntil = Math.max(cooldownUntil ?? input.cooldownUntil, input.cooldownUntil)
+    }
+  }
+  if (cooldownUntil !== null) return { cooldownUntil, throttle: null }
+
+  let throttle: GithubThrottle | null = null
+  for (const input of projects) {
+    if (input.throttle !== null && (throttle === null || input.throttle.intervalMs > throttle.intervalMs)) {
+      throttle = input.throttle
+    }
+  }
+  return { cooldownUntil: null, throttle }
 }
 
 export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot {
@@ -151,12 +181,40 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
     error: options.error,
     flowctlPath: options.flowctlPath,
     totals,
+    github: summarizeGithub(options.projects, options.refreshedAt),
     projects: sections
   }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseGithubThrottle(value: unknown): GithubThrottle | null {
+  if (value === null || value === undefined) return null
+  if (!isRecord(value)) return null
+  if (typeof value.intervalMs !== 'number') return null
+  if (typeof value.bucket !== 'string') return null
+  if (typeof value.percent !== 'number') return null
+  if (typeof value.resetAt !== 'number') return null
+  return {
+    intervalMs: value.intervalMs,
+    bucket: value.bucket,
+    percent: value.percent,
+    resetAt: value.resetAt
+  }
+}
+
+function parseGithubStatus(value: unknown): GithubStatus {
+  if (value === null || value === undefined) return { cooldownUntil: null, throttle: null }
+  if (!isRecord(value)) return { cooldownUntil: null, throttle: null }
+  const cooldownUntil =
+    value.cooldownUntil === null || value.cooldownUntil === undefined
+      ? null
+      : typeof value.cooldownUntil === 'number'
+        ? value.cooldownUntil
+        : null
+  return { cooldownUntil, throttle: parseGithubThrottle(value.throttle) }
 }
 
 /** Reads back a stored snapshot, or null when it does not have the contract's shape. */
@@ -186,6 +244,21 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
     if (typeof section.activeCount !== 'number') return null
     if (section.error !== null && typeof section.error !== 'string') return null
     if (section.model !== null && !isRecord(section.model)) return null
+    if (
+      section.dataGeneratedAt !== null &&
+      section.dataGeneratedAt !== undefined &&
+      typeof section.dataGeneratedAt !== 'number'
+    ) {
+      return null
+    }
   }
-  return { ...(value as unknown as FlowPanelSnapshot), refreshing: false }
+  return {
+    ...(value as unknown as FlowPanelSnapshot),
+    refreshing: false,
+    github: parseGithubStatus(value.github),
+    projects: projects.map((section) => ({
+      ...(section as unknown as ProjectSection),
+      dataGeneratedAt: section.dataGeneratedAt ?? null
+    }))
+  }
 }
