@@ -70,8 +70,8 @@ export function upgradableSnapshot(): FlowPanelSnapshot {
     upgrades: [
       upgradeTarget({
         current: `v${PLUGIN_VERSION}`,
-        latest: 'v0.5.0',
-        newer: ['v0.5.0'],
+        latest: 'v0.6.0',
+        newer: ['v0.6.0'],
         upgradable: true
       }),
       upgradeTarget({
@@ -170,8 +170,8 @@ export function pluginApprovalResultSnapshot(): FlowPanelSnapshot {
   const approval: UpgradeResultView = {
     status: 'approval_required',
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
-    reason: '面板插件 v0.5.0 申请了新的权限',
+    to: 'v0.6.0',
+    reason: '面板插件 v0.6.0 申请了新的权限',
     rollback: null,
     approval: {
       access: ['workspace:read', 'workspace:write'],

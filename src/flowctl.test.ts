@@ -296,8 +296,8 @@ const VERSION_OVERVIEW = `{
     "installed": true,
     "location": "local",
     "current": "v0.4.0",
-    "latest": "v0.5.0",
-    "newer": ["v0.5.0"],
+    "latest": "v0.6.0",
+    "newer": ["v0.6.0"],
     "upgradeCommand": "/flow upgrade plugin",
     "note": null,
     "checkedAt": 1798087768359,
@@ -312,7 +312,7 @@ test('parses flowctl version JSON and keeps optional plugin fields', () => {
   assert.equal(overview.workflow.devCheckout, false)
   assert.equal(overview.plugin.location, 'local')
   assert.equal(overview.plugin.installed, true)
-  assert.deepEqual(overview.plugin.newer, ['v0.5.0'])
+  assert.deepEqual(overview.plugin.newer, ['v0.6.0'])
 })
 
 test('rejects version output that is not the JSON contract', () => {
@@ -349,7 +349,7 @@ process.stdout.write('${VERSION_OVERVIEW.replace(/\n/g, '\\n')}')
     '--refresh'
   ])
   assert.equal(result.status, 'ok')
-  assert.equal(result.status === 'ok' ? result.overview.plugin.latest : null, 'v0.5.0')
+  assert.equal(result.status === 'ok' ? result.overview.plugin.latest : null, 'v0.6.0')
 })
 
 test('detects flowctl that predates the version command', async () => {

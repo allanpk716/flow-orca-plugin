@@ -879,8 +879,8 @@ test('marks rows upgradable from upgradeCommand and newer versions', async () =>
           upgradeCommand: '/flow upgrade workflow'
         },
         plugin: {
-          latest: 'v0.5.0',
-          newer: ['v0.5.0'],
+          latest: 'v0.6.0',
+          newer: ['v0.6.0'],
           upgradeCommand: '/flow upgrade plugin'
         }
       })
@@ -1011,7 +1011,7 @@ test('keeps the plugin row when Windows has no local flowctl', async () => {
       request.distro === 'Ubuntu-24.04'
         ? okVersionResult({
             workflow: { current: 'v1.3.0', latest: 'v1.4.0', newer: ['v1.4.0'], upgradeCommand: '/flow upgrade workflow' },
-            plugin: { current: null, latest: 'v0.5.0', location: 'windows', note: '面板插件在 Windows 侧，无法读取' }
+            plugin: { current: null, latest: 'v0.6.0', location: 'windows', note: '面板插件在 Windows 侧，无法读取' }
           })
         : { status: 'error', message: 'not queried' }
   })
@@ -1027,7 +1027,7 @@ test('keeps the plugin row when Windows has no local flowctl', async () => {
     hostId: null,
     label: '面板插件（本机）',
     current: `v${PLUGIN_VERSION}`,
-    latest: 'v0.5.0',
+    latest: 'v0.6.0',
     newer: [],
     upgradable: true,
     note: null,
@@ -1397,8 +1397,8 @@ test('runs a plugin upgrade after recording pending state, then shows the result
     okVersionResult({
       plugin: {
         current: `v${PLUGIN_VERSION}`,
-        latest: 'v0.5.0',
-        newer: ['v0.5.0'],
+        latest: 'v0.6.0',
+        newer: ['v0.6.0'],
         upgradeCommand: '/flow upgrade plugin'
       }
     })
@@ -1411,7 +1411,7 @@ test('runs a plugin upgrade after recording pending state, then shows the result
       return okUpgradeRun({
         status: 'approval_required',
         from: `v${PLUGIN_VERSION}`,
-        to: 'v0.5.0',
+        to: 'v0.6.0',
         reason: '新版本申请了新的权限',
         approval: {
           access: ['workspace:read', 'workspace:write'],
@@ -1432,7 +1432,7 @@ test('runs a plugin upgrade after recording pending state, then shows the result
   // The pending record is in storage before the upgrade command starts, so a reload can reconcile it.
   assert.deepEqual(recordWhenUpgradeRan, {
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
+    to: 'v0.6.0',
     startedAt: 3_000
   })
 
@@ -1445,7 +1445,7 @@ test('runs a plugin upgrade after recording pending state, then shows the result
   assert.deepEqual(upgradeRow(done, 'plugin')?.result, {
     status: 'approval_required',
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
+    to: 'v0.6.0',
     reason: '新版本申请了新的权限',
     rollback: null,
     approval: {
@@ -1463,15 +1463,15 @@ test('clears the pending plugin record when the old worker sees results without 
     okVersionResult({
       plugin: {
         current: `v${PLUGIN_VERSION}`,
-        latest: 'v0.5.0',
-        newer: ['v0.5.0'],
+        latest: 'v0.6.0',
+        newer: ['v0.6.0'],
         upgradeCommand: '/flow upgrade plugin'
       }
     })
   const runs: UpgradeRunResult[] = [
-    { status: 'ok', result: okUpgradeResult({ status: 'up-to-date', from: `v${PLUGIN_VERSION}`, to: 'v0.5.0' }) },
+    { status: 'ok', result: okUpgradeResult({ status: 'up-to-date', from: `v${PLUGIN_VERSION}`, to: 'v0.6.0' }) },
     { status: 'error', message: '升级超时：10 分钟' },
-    { status: 'ok', result: okUpgradeResult({ status: 'refused', from: `v${PLUGIN_VERSION}`, to: 'v0.5.0', reason: '面板插件未安装' }) }
+    { status: 'ok', result: okUpgradeResult({ status: 'refused', from: `v${PLUGIN_VERSION}`, to: 'v0.6.0', reason: '面板插件未安装' }) }
   ]
   const { worker, host } = await mountFlowWorker({
     localVersionResult: upgradablePlugin,
@@ -1523,14 +1523,14 @@ test('a reloaded worker shows the plugin upgrade result from the shared pending 
     okVersionResult({
       plugin: {
         current: `v${PLUGIN_VERSION}`,
-        latest: 'v0.5.0',
-        newer: ['v0.5.0'],
+        latest: 'v0.6.0',
+        newer: ['v0.6.0'],
         upgradeCommand: '/flow upgrade plugin'
       }
     })
   const first = await mountFlowWorker({
     localVersionResult: upgradablePlugin,
-    localUpgradeResult: () => okUpgradeRun({ from: `v${PLUGIN_VERSION}`, to: 'v0.5.0' })
+    localUpgradeResult: () => okUpgradeRun({ from: `v${PLUGIN_VERSION}`, to: 'v0.6.0' })
   })
   first.currentTime.value = 3_000
   assert.deepEqual(await first.worker.request('flow.upgrade', { targetId: 'plugin' }), {
@@ -1546,7 +1546,7 @@ test('a reloaded worker shows the plugin upgrade result from the shared pending 
   // The old worker answered「upgraded」, but the record stays for the reloaded worker's display.
   assert.deepEqual(first.host.data().storage['pendingPluginUpgrade'], {
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
+    to: 'v0.6.0',
     startedAt: 3_000
   })
   await first.worker.deactivate()
@@ -1554,9 +1554,9 @@ test('a reloaded worker shows the plugin upgrade result from the shared pending 
   const second = await mountFlowWorker({
     host: first.host,
     initialTime: 4_000,
-    pluginVersion: '0.5.0',
+    pluginVersion: '0.6.0',
     localVersionResult: () =>
-      okVersionResult({ plugin: { current: 'v0.5.0', latest: 'v0.5.0', newer: [] } })
+      okVersionResult({ plugin: { current: 'v0.6.0', latest: 'v0.6.0', newer: [] } })
   })
   assert.equal(second.host.data().storage['pendingPluginUpgrade'], undefined)
   await until(() =>
@@ -1568,13 +1568,13 @@ test('a reloaded worker shows the plugin upgrade result from the shared pending 
   assert.deepEqual(upgradeRow(done, 'plugin')?.result, {
     status: 'upgraded',
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
+    to: 'v0.6.0',
     reason: null,
     rollback: null,
     approval: null,
     at: 4_000
   })
-  assert.equal(upgradeRow(done, 'plugin')?.current, 'v0.5.0')
+  assert.equal(upgradeRow(done, 'plugin')?.current, 'v0.6.0')
   await second.worker.deactivate()
 })
 
@@ -1582,7 +1582,7 @@ test('marks a pending plugin upgrade unknown when the reload deadline has passed
   const startedAt = 2_000 - 11 * 60 * 1000
   const { worker, host } = await mountFlowWorker({
     storage: {
-      pendingPluginUpgrade: { from: `v${PLUGIN_VERSION}`, to: 'v0.5.0', startedAt }
+      pendingPluginUpgrade: { from: `v${PLUGIN_VERSION}`, to: 'v0.6.0', startedAt }
     }
   })
   assert.equal(host.data().storage['pendingPluginUpgrade'], undefined)
@@ -1604,7 +1604,7 @@ test('keeps a pending plugin upgrade in progress until the ten minute deadline',
   const startedAt = 2_000 - 4 * 60 * 1000
   const { worker, host, timers, currentTime } = await mountFlowWorker({
     storage: {
-      pendingPluginUpgrade: { from: `v${PLUGIN_VERSION}`, to: 'v0.5.0', startedAt }
+      pendingPluginUpgrade: { from: `v${PLUGIN_VERSION}`, to: 'v0.6.0', startedAt }
     }
   })
   // Under ten minutes the row stays upgrading and the record stays for the reloaded worker.
@@ -1612,7 +1612,7 @@ test('keeps a pending plugin upgrade in progress until the ten minute deadline',
   assert.deepEqual(running.upgradeJob, { targetId: 'plugin', startedAt })
   assert.deepEqual(host.data().storage['pendingPluginUpgrade'], {
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
+    to: 'v0.6.0',
     startedAt
   })
 

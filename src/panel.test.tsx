@@ -254,8 +254,8 @@ test('expands the version section and renders each upgrade row', async () => {
   const pluginVersions = view.find({ testId: 'upgrade-versions-plugin' })
   if (pluginVersions == null) throw new Error('missing plugin upgrade versions')
   assert.ok(pluginVersions.text.includes(`当前：v${PLUGIN_VERSION}`))
-  assert.ok(pluginVersions.text.includes('最新：v0.5.0'))
-  assert.ok(pluginVersions.text.includes('较新版本：v0.5.0'))
+  assert.ok(pluginVersions.text.includes('最新：v0.6.0'))
+  assert.ok(pluginVersions.text.includes('较新版本：v0.6.0'))
   const upgradeButton = view.find({ role: 'button', text: '升级' })
   assert.ok(upgradeButton !== null)
   // The plugin row's button is wired too; only a running job disables it.
@@ -278,7 +278,7 @@ test('shows notes, errors, and the manual command in upgrade rows', async () => 
   const snapshot = upgradableNoteSnapshot()
   const plugin = snapshot.upgrades[0]
   if (plugin === undefined) throw new Error('missing plugin target')
-  plugin.latest = 'v0.5.0'
+  plugin.latest = 'v0.6.0'
   plugin.upgradable = true
   plugin.manualCommand = 'orca plugin update allanpk716.flow'
   const wsl = snapshot.upgrades[2]
@@ -424,11 +424,11 @@ test('confirms a plugin upgrade and shows the running job in the plugin row', as
   await view.press({ role: 'button', text: /版本与升级/ })
 
   await view.press({ testId: 'upgrade-action-plugin' })
-  assert.ok(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.5.0` }))
+  assert.ok(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.6.0` }))
   assert.ok(view.find({ text: '升级后面板会自动重载' }))
   await view.press({ testId: 'upgrade-confirm-plugin' })
   assert.deepEqual(requested, [{ targetId: 'plugin' }])
-  assert.equal(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.5.0` }), null)
+  assert.equal(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.6.0` }), null)
 
   const jobSnapshot: FlowPanelSnapshot = {
     ...upgradableSnapshot(),
@@ -475,8 +475,8 @@ test('renders a plugin approval result with the permission list and copyable com
   plugin.result = {
     status: 'approval_required',
     from: `v${PLUGIN_VERSION}`,
-    to: 'v0.5.0',
-    reason: '面板插件 v0.5.0 申请了新的权限',
+    to: 'v0.6.0',
+    reason: '面板插件 v0.6.0 申请了新的权限',
     rollback: null,
     approval: {
       access: ['workspace:read', 'workspace:write'],
