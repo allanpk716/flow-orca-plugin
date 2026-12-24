@@ -290,10 +290,101 @@ export interface LocalVersionRequest {
 }
 
 /**
+ * A command that runs JavaScript files the way `node script.mjs` does. Orca hosts plugin
+ * workers in its bun-compiled runtime, whose executable answers orca CLI arguments instead
+ * of running the script, so a plain-node interpreter has to be resolved first.
+ */
+export interface NodeCommand {
+  file: string
+  /** The file is an Electron binary and needs ELECTRON_RUN_AS_NODE=1 to act as node. */
+  electron: boolean
+}
+
+/** The row error when no interpreter that can run flowctl was found on this machine. */
+export const NO_NODE_MESSAGE =
+  '找不到能运行 flowctl 的 node：PATH 里没有 node，也无法使用 Orca 自带的 node。安装 node 或把它加入 PATH 后重试。'
+
+let cachedNodeCommand: NodeCommand | null = null
+
+/** For tests: forget the cached resolution so the next call probes again. */
+export function resetNodeCommandCache(): void {
+  cachedNodeCommand = null
+}
+
+function nodeCommandEnv(command: NodeCommand): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env }
+  if (command.electron) env.ELECTRON_RUN_AS_NODE = '1'
+  return env
+}
+
+/** True when the command really answers `-p process.version` like node. */
+async function probesAsNode(command: NodeCommand): Promise<boolean> {
+  const run = await runProcess(command.file, ['-p', 'process.version'], {
+    env: nodeCommandEnv(command),
+    cwd: homedir(),
+    timeoutMs: 5_000
+  })
+  return run.error === null && run.code === 0 && /^v\d+\.\d+\./.test(run.stdout.trim())
+}
+
+/**
+ * The `Contents/MacOS` directory of the macOS app bundle a path lives in, or null outside
+ * one. The app's main binary there runs node code with ELECTRON_RUN_AS_NODE=1, which is how
+ * Orca's own launcher runs its CLI.
+ */
+export function electronMacOSDirFrom(execPath: string): string | null {
+  const marker = '.app/Contents/Resources/'
+  const index = execPath.indexOf(marker)
+  if (index === -1) return null
+  return `${execPath.slice(0, index + '.app'.length)}/Contents/MacOS`
+}
+
+async function electronCandidates(execPath: string): Promise<NodeCommand[]> {
+  const macOSDir = electronMacOSDirFrom(execPath)
+  if (macOSDir === null) return []
+  const entries = await readdir(macOSDir, { withFileTypes: true }).catch(() => [])
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => ({ file: join(macOSDir, entry.name), electron: true }))
+}
+
+/**
+ * Resolves the interpreter for flowctl subprocesses. A plain node process uses its own
+ * executable; inside Orca's bun runtime it falls back to `node` on PATH and then, on macOS,
+ * to the Orca app's Electron binary. Only successful probes are cached, so a node installed
+ * later is picked up by the next query.
+ */
+export async function resolveNodeCommand(): Promise<NodeCommand | null> {
+  if (cachedNodeCommand !== null) return cachedNodeCommand
+  let resolved: NodeCommand | null = null
+  if (!('bun' in process.versions)) {
+    const own: NodeCommand = { file: process.execPath, electron: 'electron' in process.versions }
+    if (await probesAsNode(own)) resolved = own
+  }
+  if (resolved === null) {
+    const pathNode: NodeCommand = { file: 'node', electron: false }
+    if (await probesAsNode(pathNode)) resolved = pathNode
+  }
+  if (resolved === null && process.platform === 'darwin') {
+    for (const candidate of await electronCandidates(process.execPath)) {
+      if (await probesAsNode(candidate)) {
+        resolved = candidate
+        break
+      }
+    }
+  }
+  if (resolved !== null) cachedNodeCommand = resolved
+  return resolved
+}
+
+/**
  * Runs `flowctl version --json` as a node subprocess. flowctl's own upgrade helpers spawn
  * `process.execPath`, so importing it inside the worker would break on Orca's runtime.
  */
-export async function runFlowctlVersion(request: LocalVersionRequest): Promise<VersionQueryResult> {
+export async function runFlowctlVersion(
+  request: LocalVersionRequest,
+  resolveNode: () => Promise<NodeCommand | null> = resolveNodeCommand
+): Promise<VersionQueryResult> {
   const candidate =
     request.flowctlPath !== null && request.flowctlPath !== '' ? request.flowctlPath : defaultFlowctlLocation()
   let resolved = candidate
@@ -306,10 +397,12 @@ export async function runFlowctlVersion(request: LocalVersionRequest): Promise<V
   if (info === null || !info.isFile()) {
     return { status: 'error', message: `${resolved} 不是文件` }
   }
+  const node = await resolveNode()
+  if (node === null) return { status: 'error', message: NO_NODE_MESSAGE }
   const args = [resolved, 'version', '--json']
   if (request.refresh) args.push('--refresh')
-  const run = await runProcess(process.execPath, args, {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  const run = await runProcess(node.file, args, {
+    env: nodeCommandEnv(node),
     cwd: homedir(),
     timeoutMs: 120_000
   })
@@ -402,7 +495,10 @@ export function upgradeRunResult(run: CaptureRun, fallbackMessage: string): Upgr
 }
 
 /** Runs `flowctl upgrade workflow|plugin --json` as a node subprocess, like the version query. */
-export async function runFlowctlUpgrade(request: LocalUpgradeRequest): Promise<UpgradeRunResult> {
+export async function runFlowctlUpgrade(
+  request: LocalUpgradeRequest,
+  resolveNode: () => Promise<NodeCommand | null> = resolveNodeCommand
+): Promise<UpgradeRunResult> {
   const candidate =
     request.flowctlPath !== null && request.flowctlPath !== ''
       ? request.flowctlPath
@@ -417,8 +513,10 @@ export async function runFlowctlUpgrade(request: LocalUpgradeRequest): Promise<U
   if (info === null || !info.isFile()) {
     return { status: 'error', message: `${resolved} 不是文件` }
   }
-  const run = await runProcess(process.execPath, [resolved, 'upgrade', request.target, '--json'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  const node = await resolveNode()
+  if (node === null) return { status: 'error', message: NO_NODE_MESSAGE }
+  const run = await runProcess(node.file, [resolved, 'upgrade', request.target, '--json'], {
+    env: nodeCommandEnv(node),
     cwd: homedir(),
     timeoutMs: UPGRADE_TIMEOUT_MS
   })

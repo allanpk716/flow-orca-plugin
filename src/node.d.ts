@@ -35,6 +35,10 @@ declare module 'node:fs/promises' {
     size: number
   }>
   export function readdir(path: string): Promise<string[]>
+  export function readdir(
+    path: string,
+    options: { withFileTypes: true }
+  ): Promise<{ name: string; isFile(): boolean; isDirectory(): boolean }[]>
   export function realpath(path: string): Promise<string>
   export function mkdtemp(prefix: string): Promise<string>
   export function mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>
@@ -80,6 +84,7 @@ declare const process: {
   execPath: string
   env: Record<string, string | undefined>
   platform: string
+  versions: Record<string, string | undefined>
   cwd(): string
 }
 

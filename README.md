@@ -4,7 +4,10 @@ orca-workflow 的 Flow 进度 Orca 侧边栏插件：在一个面板里只读查
 状态（需要你处理 / 运行中 / 未接手 / 等待中），点击项目分节和 Flow 卡片直接跳转到对应
 Orca workspace。面板 UI 按 mockit 拍板的 A 方案（按项目分组）定稿，见 `mock/`。
 
-状态：v0.5.0。相对 v0.4.0：面板新增「版本与升级」分节（#118 规格、#119 实现），详情见下
+状态：v0.5.1。相对 v0.5.0：修复 worker 里版本查询与升级失败——Orca 用 bun 编译的运行时托管
+插件 worker，`process.execPath` 不再是 node，会把 flowctl 参数当 orca CLI 命令解析；现在先探测可用的
+node（当前进程不是 bun 运行时用自身，PATH 上的 node，macOS 再退到 Orca 应用自带 Electron 的 node 模式），
+成功结果缓存、失败给出可操作的行错误。v0.5.0：面板新增「版本与升级」分节（#118 规格、#119 实现），详情见下
 一段。v0.4.0：Windows 面板可显示已连接 WSL2 environment 里的 git 项目，
 本机 flowctl 缺失时不再影响 WSL 项目，复制命令适配 Windows/Linux；有 Flow 的分节排在刷新失败的分节前面。2026-12-23 在
 train3060、NUC10 真机验收通过（见 `docs/INSTALL.md` 附录）。v0.3.0：面板底部显示 Flow 插件版本与本机 orca-workflow（flowctl）版本

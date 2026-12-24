@@ -3,9 +3,13 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
+  electronMacOSDirFrom,
   loadStatusModel,
+  NO_NODE_MESSAGE,
   parseUpgradeResult,
   parseVersionOverview,
+  resetNodeCommandCache,
+  resolveNodeCommand,
   runFlowctlUpgrade,
   runFlowctlVersion,
   runIo,
@@ -382,6 +386,54 @@ test('reports subprocess and JSON failures as version errors', async () => {
   assert.equal(malformed.status, 'error')
   if (malformed.status === 'error') {
     assert.equal(malformed.message, 'version --json 输出不是 JSON 对象')
+  }
+})
+
+test('derives the macOS app bundle binary directory from a runtime path', () => {
+  assert.equal(
+    electronMacOSDirFrom('/Applications/Orca.app/Contents/Resources/runtime/bun-aot/orca-runtime'),
+    '/Applications/Orca.app/Contents/MacOS'
+  )
+  assert.equal(electronMacOSDirFrom('/usr/local/bin/node'), null)
+  assert.equal(electronMacOSDirFrom('/opt/Support/Contents/Resources/runtime/orca-runtime'), null)
+})
+
+test('resolves node from PATH when the worker runtime is bun', async () => {
+  resetNodeCommandCache()
+  const versions = process.versions as Record<string, string | undefined>
+  const previous = versions.bun
+  versions.bun = '1.1.0'
+  try {
+    const resolved = await resolveNodeCommand()
+    // The test runner's own node is on PATH, so the PATH fallback must find it.
+    assert.notEqual(resolved, null)
+    assert.equal(resolved?.file, 'node')
+    assert.equal(resolved?.electron, false)
+    // A successful resolution is cached.
+    assert.equal(await resolveNodeCommand(), resolved)
+  } finally {
+    if (previous === undefined) delete versions.bun
+    else versions.bun = previous
+    resetNodeCommandCache()
+  }
+})
+
+test('surfaces the missing-node error for version and upgrade runs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-nonode-'))
+  const flowctl = join(dir, 'flowctl.mjs')
+  await writeFile(flowctl, `process.stdout.write('{}')\n`)
+  const none = async () => null
+
+  const version = await runFlowctlVersion({ flowctlPath: flowctl, refresh: false }, none)
+  assert.equal(version.status, 'error')
+  if (version.status === 'error') {
+    assert.equal(version.message, NO_NODE_MESSAGE)
+  }
+
+  const upgrade = await runFlowctlUpgrade({ flowctlPath: flowctl, target: 'workflow' }, none)
+  assert.equal(upgrade.status, 'error')
+  if (upgrade.status === 'error') {
+    assert.equal(upgrade.message, NO_NODE_MESSAGE)
   }
 })
 
