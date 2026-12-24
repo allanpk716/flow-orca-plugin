@@ -13,19 +13,28 @@ import { copyText as defaultCopyText } from './clipboard'
 import {
   DEFAULT_FLOWCTL_PATH,
   loadStatusModel as defaultLoadStatusModel,
+  runFlowctlUpgrade as defaultRunLocalUpgrade,
+  runFlowctlVersion as defaultRunLocalVersion,
   runIo as defaultRunIo,
   type LoadedFlowctl
 } from './flowctl'
 import './protocol'
 import type {
   FlowPanelSnapshot,
+  FlowctlVersionEntry,
   GithubThrottle,
   HostError,
-  SnapshotVersions,
   StatusIo,
   StatusModel,
   StatusModelFn,
-  WslWorkflowVersion
+  UpgradeCheckState,
+  UpgradeJob,
+  PendingPluginUpgrade,
+  UpgradeRunResult,
+  UpgradeResultView,
+  UpgradeTarget,
+  UpgradeTargetId,
+  VersionQueryResult
 } from './protocol'
 import {
   ACTIVE_REFRESH_INTERVAL_MS,
@@ -42,6 +51,8 @@ import {
   listWslWorktrees as defaultListWslWorktrees,
   conciseError,
   mapWslWorkspaces,
+  runWslVersion as defaultRunWslVersion,
+  runWslUpgrade as defaultRunWslUpgrade,
   runWslStatusModel as defaultRunWslStatusModel,
   wslProjectRecords,
   type WslEnvironment,
@@ -53,6 +64,11 @@ import {
 } from './wsl'
 
 const STORAGE_KEY = 'flow.lastSnapshot'
+const PENDING_PLUGIN_UPGRADE_KEY = 'pendingPluginUpgrade'
+const VERSION_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+const PLUGIN_UPGRADE_UNKNOWN_AFTER_MS = 10 * 60 * 1000
+const OLD_FLOWCTL_NOTE = '需要 orca-workflow v1.4.0 以上才能在面板查询和升级'
+const PLUGIN_MANUAL_COMMAND = 'orca plugin update allanpk716.flow'
 
 /** Injectable worker dependencies; tests replace them through `setFlowWorkerDepsForTests`. */
 export interface FlowWorkerDeps {
@@ -61,6 +77,8 @@ export interface FlowWorkerDeps {
   now: () => number
   setTimer: (callback: () => void, ms: number) => unknown
   clearTimer: (handle: unknown) => void
+  /** The plugin's own version; tests inject a second worker's version to simulate a reload. */
+  pluginVersion: string
   copyText: (text: string) => Promise<void>
   /** Only Windows discovers WSL sources; tests enable this on other platforms. */
   wslEnabled: boolean
@@ -68,6 +86,17 @@ export interface FlowWorkerDeps {
   listWslRepositories: (environment: WslEnvironment) => Promise<WslRepository[]>
   listWslWorktrees: (environment: WslEnvironment) => Promise<WslWorktree[]>
   runWslStatusModel: (request: WslStatusRequest) => Promise<WslStatusResult>
+  /** Runs `flowctl version --json` on this machine; `flowctlPath` is the configured path or null. */
+  runLocalVersion: (request: { flowctlPath: string | null; refresh: boolean }) => Promise<VersionQueryResult>
+  /** Runs `flowctl version --json` inside a WSL distribution. */
+  runWslVersion: (request: { distro: string; flowctlPath: string; refresh: boolean }) => Promise<VersionQueryResult>
+  /** Runs `flowctl upgrade workflow|plugin --json` on this machine. */
+  runLocalUpgrade: (request: {
+    flowctlPath: string | null
+    target: 'workflow' | 'plugin'
+  }) => Promise<UpgradeRunResult>
+  /** Runs `flowctl upgrade workflow --json` inside a WSL distribution. */
+  runWslUpgrade: (request: { distro: string; flowctlPath: string }) => Promise<UpgradeRunResult>
 }
 
 const defaultFlowWorkerDeps: FlowWorkerDeps = {
@@ -76,12 +105,17 @@ const defaultFlowWorkerDeps: FlowWorkerDeps = {
   now: () => Date.now(),
   setTimer: (callback, ms) => setTimeout(callback, ms),
   clearTimer: (handle) => clearTimeout(handle as number),
+  pluginVersion: PLUGIN_VERSION,
   copyText: defaultCopyText,
   wslEnabled: process.platform === 'win32',
   listWslEnvironments: defaultListWslEnvironments,
   listWslRepositories: defaultListWslRepositories,
   listWslWorktrees: defaultListWslWorktrees,
-  runWslStatusModel: defaultRunWslStatusModel
+  runWslStatusModel: defaultRunWslStatusModel,
+  runLocalVersion: defaultRunLocalVersion,
+  runWslVersion: defaultRunWslVersion,
+  runLocalUpgrade: defaultRunLocalUpgrade,
+  runWslUpgrade: defaultRunWslUpgrade
 }
 
 export interface FlowWorker {
@@ -139,19 +173,265 @@ function githubCooldownUntil(error: unknown): number | null {
   return isoMatch === null ? null : Date.parse(isoMatch[0])
 }
 
-/** flowctl's failure answer for a version it cannot determine. */
-const WORKFLOW_UNKNOWN_LABEL = 'orca-workflow unknown'
+/** One host the worker queries versions for: this machine or a WSL environment with projects. */
+interface VersionHost {
+  /** null = this machine. */
+  hostId: string | null
+  hostLabel: string | null
+  distro: string | null
+  localFlowctlPath: string | null
+  wslFlowctlPath: string
+}
 
-/** Reads flowctl's `versionLabel` export; every unusable answer means「版本未知」. */
-async function workflowVersionOf(loaded: LoadedFlowctl): Promise<string | null> {
-  if (typeof loaded.versionLabel !== 'function') return null
-  try {
-    const label = await (loaded.versionLabel as () => unknown)()
-    if (typeof label !== 'string' || label === '' || label === WORKFLOW_UNKNOWN_LABEL) return null
-    return label
-  } catch {
-    return null
+/** Local flowctl presence plus every WSL environment that currently has projects. */
+function versionHostsOf(
+  loaded: LoadedFlowctl | null,
+  configuredFlowctlPath: string | null,
+  wslListed: readonly ProjectRecord[],
+  configuredWslFlowctlPath: string | null
+): VersionHost[] {
+  const hosts: VersionHost[] = []
+  if (loaded !== null) {
+    hosts.push({
+      hostId: null,
+      hostLabel: null,
+      distro: null,
+      localFlowctlPath: configuredFlowctlPath,
+      wslFlowctlPath: ''
+    })
   }
+  const seen = new Set<string>()
+  for (const project of wslListed) {
+    if (project.hostId === null || seen.has(project.hostId)) continue
+    seen.add(project.hostId)
+    hosts.push({
+      hostId: project.hostId,
+      hostLabel: project.hostLabel,
+      distro: project.distro,
+      localFlowctlPath: null,
+      wslFlowctlPath: configuredWslFlowctlPath ?? DEFAULT_WSL_FLOWCTL_PATH
+    })
+  }
+  return hosts
+}
+
+function parseRelease(value: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(value.trim())
+  if (match === null) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function isReleaseNewer(candidate: string, baseline: string): boolean {
+  const left = parseRelease(candidate)
+  const right = parseRelease(baseline)
+  if (left === null || right === null) return false
+  return left[0] !== right[0]
+    ? left[0] > right[0]
+    : left[1] !== right[1]
+      ? left[1] > right[1]
+      : left[2] > right[2]
+}
+
+function workflowTargetOf(
+  id: UpgradeTargetId,
+  label: string,
+  hostId: string | null,
+  result: VersionQueryResult
+): UpgradeTarget {
+  const base = {
+    id,
+    kind: 'workflow' as const,
+    hostId,
+    label,
+    current: null,
+    latest: null,
+    newer: [] as string[],
+    upgradable: false,
+    note: null,
+    error: null,
+    manualCommand: null,
+    result: null
+  }
+  if (result.status === 'ok') {
+    const entry: FlowctlVersionEntry = result.overview.workflow
+    return {
+      ...base,
+      current: entry.current,
+      latest: entry.latest,
+      newer: [...entry.newer],
+      upgradable: entry.upgradeCommand !== null && entry.newer.length > 0 && entry.error === null,
+      note: entry.note,
+      error: entry.error
+    }
+  }
+  if (result.status === 'unsupported') {
+    return { ...base, note: OLD_FLOWCTL_NOTE }
+  }
+  return { ...base, error: result.message }
+}
+
+function pluginTargetOf(
+  localResult: VersionQueryResult | null,
+  wslHosts: readonly VersionHost[],
+  results: ReadonlyMap<string, VersionQueryResult>,
+  windows: boolean,
+  pluginVersion: string
+): UpgradeTarget {
+  const base = {
+    id: 'plugin' as const,
+    kind: 'plugin' as const,
+    hostId: null,
+    label: '面板插件（本机）',
+    current: `v${pluginVersion}`,
+    latest: null,
+    newer: [] as string[],
+    upgradable: false,
+    note: null,
+    error: null,
+    manualCommand: null,
+    result: null
+  }
+  if (localResult === null) {
+    if (!windows) return base
+    let latest: string | null = null
+    for (const host of wslHosts) {
+      if (host.hostId === null) continue
+      const result = results.get(host.hostId)
+      if (result?.status === 'ok' && result.overview.plugin.latest !== null) {
+        latest = result.overview.plugin.latest
+        break
+      }
+    }
+    if (latest === null) return base
+    const upgradable = isReleaseNewer(latest, pluginVersion)
+    return {
+      ...base,
+      latest,
+      upgradable,
+      manualCommand: upgradable ? PLUGIN_MANUAL_COMMAND : null
+    }
+  }
+  if (localResult.status === 'ok') {
+    const entry = localResult.overview.plugin
+    return {
+      ...base,
+      current: entry.current ?? `v${pluginVersion}`,
+      latest: entry.latest,
+      newer: [...entry.newer],
+      upgradable: entry.upgradeCommand !== null && entry.newer.length > 0 && entry.error === null,
+      note: entry.note,
+      error: entry.error
+    }
+  }
+  if (localResult.status === 'unsupported') {
+    return { ...base, note: OLD_FLOWCTL_NOTE }
+  }
+  return { ...base, error: localResult.message }
+}
+
+/** Builds the section rows in the shared order: plugin, local workflow, WSL by host label. */
+function buildUpgradeTargets(
+  hosts: readonly VersionHost[],
+  results: ReadonlyMap<string, VersionQueryResult>,
+  windows: boolean,
+  pluginVersion: string
+): UpgradeTarget[] {
+  const localHost = hosts.find((host) => host.hostId === null) ?? null
+  const localResult = localHost === null ? null : results.get('local') ?? null
+  const wslHosts = hosts
+    .filter((host) => host.hostId !== null)
+    .sort((left, right) =>
+      (left.hostLabel ?? '').localeCompare(right.hostLabel ?? '', 'zh-Hans-CN')
+    )
+  const targets: UpgradeTarget[] = [
+    pluginTargetOf(localResult, wslHosts, results, windows, pluginVersion)
+  ]
+  if (localResult !== null) {
+    targets.push(workflowTargetOf('workflow:local', 'orca-workflow（本机）', null, localResult))
+  }
+  for (const host of wslHosts) {
+    if (host.hostId === null) continue
+    const result = results.get(host.hostId) ?? {
+      status: 'error' as const,
+      message: '未查询'
+    }
+    targets.push(
+      workflowTargetOf(
+        `workflow:${host.hostId}`,
+        `orca-workflow（WSL · ${host.distro ?? host.hostLabel ?? host.hostId}）`,
+        host.hostId,
+        result
+      )
+    )
+  }
+  return targets
+}
+
+/** Maps one upgrade run onto the panel's result view; a failed run is a failed result. */
+function upgradeResultViewOf(
+  run: UpgradeRunResult,
+  from: string | null,
+  at: number
+): UpgradeResultView {
+  if (run.status === 'error') {
+    return {
+      status: 'failed',
+      from,
+      to: null,
+      reason: run.message,
+      rollback: null,
+      approval: null,
+      at
+    }
+  }
+  return {
+    status: run.result.status,
+    from: run.result.from,
+    to: run.result.to,
+    reason: run.result.reason,
+    rollback: run.result.rollback,
+    approval: run.result.approval,
+    at
+  }
+}
+
+function upgradeTargetIdOf(hostId: string | null): UpgradeTargetId {
+  return hostId === null ? 'workflow:local' : `workflow:${hostId}`
+}
+
+/** Validates the stored pending plugin-upgrade record; null when it is not the contract. */
+function parsePendingPluginUpgrade(value: unknown): PendingPluginUpgrade | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (typeof record.from !== 'string') return null
+  if (record.to !== null && typeof record.to !== 'string') return null
+  if (typeof record.startedAt !== 'number' || !Number.isFinite(record.startedAt)) return null
+  return { from: record.from, to: record.to as string | null, startedAt: record.startedAt }
+}
+
+/** The host an upgrade runs on, taken from the latest refresh round. */
+function upgradeHostOf(target: UpgradeTarget, hosts: readonly VersionHost[]): VersionHost {
+  if (target.id === 'plugin' || target.id === 'workflow:local') {
+    return (
+      hosts.find((host) => host.hostId === null) ?? {
+        hostId: null,
+        hostLabel: null,
+        distro: null,
+        localFlowctlPath: null,
+        wslFlowctlPath: ''
+      }
+    )
+  }
+  const hostId = target.hostId ?? ''
+  return (
+    hosts.find((host) => host.hostId === hostId) ?? {
+      hostId,
+      hostLabel: target.label,
+      distro: hostId.startsWith('wsl:') ? hostId.slice('wsl:'.length) : hostId,
+      localFlowctlPath: null,
+      wslFlowctlPath: DEFAULT_WSL_FLOWCTL_PATH
+    }
+  )
 }
 
 const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
@@ -161,8 +441,9 @@ const EMPTY_SNAPSHOT: FlowPanelSnapshot = {
   flowctlPath: null,
   totals: { projects: 0, actions: 0, running: 0 },
   github: { cooldownUntil: null, throttle: null },
-  versions: { plugin: PLUGIN_VERSION, workflow: null },
-  wslWorkflows: [],
+  upgrades: [],
+  upgradeCheck: { checking: false, checkedAt: null },
+  upgradeJob: null,
   hostErrors: [],
   projects: []
 }
@@ -191,15 +472,37 @@ export function setFlowWorkerDepsForTests(overrides: Partial<FlowWorkerDeps> | n
 export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): FlowWorker {
   let current: FlowPanelSnapshot = EMPTY_SNAPSHOT
   let closed = false
-  /** flowctl's latest `versionLabel()` answer; null when unknown. */
-  let workflowVersion: string | null = null
-  /** A load failure cleared the version; the next successful load must read it again. */
-  let workflowVersionNeedsReread = false
-  /** The latest flowctl version per WSL environment, including `null` when unknown. */
-  const wslWorkflowVersions = new Map<string, WslWorkflowVersion>()
+  /** The latest「版本与升级」rows, from the last completed version query. */
+  let upgradeTargets: UpgradeTarget[] = []
+  let upgradeChecking = false
+  let upgradeCheckedAt: number | null = null
+  let versionCheckRunning = false
+  /** A refresh-flagged check requested while another check was running. */
+  let pendingVersionRefresh = false
+  /** The running upgrade; at most one, set synchronously by the `flow.upgrade` handler. */
+  let upgradeJob: UpgradeJob | null = null
+  /** The deadline timer of a pending plugin upgrade inherited from the previous worker. */
+  let pendingPluginUpgradeTimer: unknown = null
+  /** Each host's latest version query, so checks during an upgrade keep the upgrading row. */
+  const versionResults = new Map<string, VersionQueryResult>()
+  /** The write sequence of each host's result; newer writes win over an in-flight check. */
+  const versionResultWrittenAt = new Map<string, number>()
+  let versionResultSequence = 0
+  /** Finished upgrade results, re-applied whenever the version rows are rebuilt. */
+  const targetResults = new Map<UpgradeTargetId, UpgradeResultView>()
+  /** Hosts discovered by the latest refresh round, for version queries. */
+  let versionHosts: VersionHost[] = []
+  /** The last successfully loaded local flowctl, reused while an upgrade replaces its files. */
+  let loadedFlowctl: LoadedFlowctl | null = null
   const projectStates = new Map<string, ProjectState>()
   const projectByWorkspaceId = new Map<string, string>()
   let eventSubscription: { dispose(): void } | null = null
+
+  /** Commits one host result; every write records its sequence so checks merge correctly. */
+  function recordVersionResult(key: string, result: VersionQueryResult): void {
+    versionResults.set(key, result)
+    versionResultWrittenAt.set(key, ++versionResultSequence)
+  }
 
   async function publish(next: FlowPanelSnapshot): Promise<void> {
     current = next
@@ -240,6 +543,13 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     }
   }
 
+  /** An upgrade's WSL flowctl path: the host's captured path, else the current setting. */
+  async function wslUpgradeFlowctlPath(host: VersionHost): Promise<string> {
+    return host.wslFlowctlPath !== ''
+      ? host.wslFlowctlPath
+      : (await readConfiguredWslFlowctlPath()) ?? DEFAULT_WSL_FLOWCTL_PATH
+  }
+
   function syncScheduler(): void {
     const states: ProjectScheduleState[] = []
     for (const state of projectStates.values()) {
@@ -271,14 +581,335 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     }))
   }
 
-  function snapshotVersions(): SnapshotVersions {
-    return { plugin: PLUGIN_VERSION, workflow: workflowVersion }
+  function upgradeCheckState(): UpgradeCheckState {
+    return { checking: upgradeChecking, checkedAt: upgradeCheckedAt }
   }
 
-  function snapshotWslWorkflows(): WslWorkflowVersion[] {
-    return [...wslWorkflowVersions.values()].sort((left, right) =>
-      left.hostLabel.localeCompare(right.hostLabel, 'zh-Hans-CN')
+  function isVersionCheckDue(): boolean {
+    return (
+      upgradeCheckedAt === null || deps.now() - upgradeCheckedAt >= VERSION_CHECK_INTERVAL_MS
     )
+  }
+
+  function isUpgradingHost(hostId: string | null): boolean {
+    if (upgradeJob === null) return false
+    if (hostId === null) {
+      // A plugin upgrade replaces the very state the local version query would read.
+      return upgradeJob.targetId === 'workflow:local' || upgradeJob.targetId === 'plugin'
+    }
+    return upgradeJob.targetId === `workflow:${hostId}`
+  }
+
+  function isProjectPausedForUpgrade(project: ProjectRecord): boolean {
+    if (upgradeJob === null || upgradeJob.targetId === 'plugin') return false
+    // Local projects carry hostId 'local' (null only defensively); WSL projects carry wsl:* ids.
+    if (upgradeJob.targetId === 'workflow:local') {
+      return project.hostId === 'local' || project.hostId === null
+    }
+    return `workflow:${project.hostId ?? ''}` === upgradeJob.targetId
+  }
+
+  /** Finished results survive every rebuild of the version rows. */
+  function applyTargetResults(): void {
+    if (targetResults.size === 0) return
+    upgradeTargets = upgradeTargets.map((target) => {
+      const result = targetResults.get(target.id)
+      return result === undefined ? target : { ...target, result }
+    })
+  }
+
+  /** Queries every host's versions and refreshes the upgrade rows; one check at a time. */
+  async function collectVersionTargets(
+    hosts: readonly VersionHost[],
+    refresh: boolean
+  ): Promise<void> {
+    versionCheckRunning = true
+    const startSequence = versionResultSequence
+    try {
+      const results = new Map<string, VersionQueryResult>()
+      for (const host of hosts) {
+        const key = host.hostId ?? 'local'
+        // The upgrading host's flowctl may be half-replaced; keep its last known row.
+        if (isUpgradingHost(host.hostId)) {
+          const previous = versionResults.get(key)
+          if (previous !== undefined) {
+            results.set(key, previous)
+            continue
+          }
+        }
+        try {
+          results.set(
+            key,
+            host.hostId === null
+              ? await deps.runLocalVersion({
+                  flowctlPath: host.localFlowctlPath,
+                  refresh
+                })
+              : await deps.runWslVersion({
+                  distro: host.distro ?? '',
+                  flowctlPath: host.wslFlowctlPath,
+                  refresh
+                })
+          )
+        } catch (error) {
+          results.set(key, { status: 'error', message: errorMessage(error) })
+        }
+      }
+      // Merge per host instead of replacing the table: a host re-queried after this check
+      // started (an upgrade finishing mid-check) already has newer data than this check.
+      const merged = new Map<string, VersionQueryResult>()
+      for (const [key, writtenAt] of versionResultWrittenAt) {
+        if (writtenAt <= startSequence) continue
+        const newer = versionResults.get(key)
+        if (newer !== undefined) merged.set(key, newer)
+      }
+      for (const [key, result] of results) {
+        if (!merged.has(key)) merged.set(key, result)
+      }
+      for (const key of [...versionResultWrittenAt.keys()]) {
+        if (!merged.has(key)) versionResultWrittenAt.delete(key)
+      }
+      versionResults.clear()
+      for (const [key, result] of merged) recordVersionResult(key, result)
+      upgradeTargets = buildUpgradeTargets(hosts, versionResults, deps.wslEnabled, deps.pluginVersion)
+      applyTargetResults()
+      upgradeCheckedAt = deps.now()
+    } finally {
+      versionCheckRunning = false
+      upgradeChecking = false
+      startPendingVersionRefresh()
+    }
+  }
+
+  /** Runs one refresh-flagged check in the background and publishes it when it lands. */
+  function startForcedVersionCheck(): void {
+    if (closed || versionCheckRunning) return
+    upgradeChecking = true
+    void collectVersionTargets(versionHosts, true)
+      .then(() => publishCurrent())
+      .catch(async (error) => {
+        orca.log(`flow version check failed: ${errorMessage(error)}`)
+        upgradeChecking = false
+        await publishCurrent()
+      })
+  }
+
+  /** Runs the forced check a panel requested while another check was in flight. */
+  function startPendingVersionRefresh(): void {
+    if (closed || !pendingVersionRefresh || versionCheckRunning) return
+    pendingVersionRefresh = false
+    startForcedVersionCheck()
+  }
+
+  /** Starts the six-hourly check without waiting for it, so status queries keep flowing. */
+  function startVersionCheckIfDue(hosts: readonly VersionHost[]): Promise<void> | null {
+    if (closed || versionCheckRunning || !isVersionCheckDue()) return null
+    return collectVersionTargets(hosts, false)
+  }
+
+  async function publishCurrent(): Promise<void> {
+    // Before the first version query the replayed rows are the only rows; a reconciled
+    // plugin result still has to ride along on them.
+    const base = upgradeTargets.length > 0 ? upgradeTargets : current.upgrades
+    const upgrades = base.map((target) => {
+      const result = targetResults.get(target.id)
+      return result === undefined ? target : { ...target, result }
+    })
+    await publish({
+      ...current,
+      upgrades,
+      upgradeCheck: upgradeCheckState(),
+      upgradeJob
+    })
+  }
+
+  /** Runs one workflow upgrade, then re-reads the host's version and refreshes it once. */
+  async function runUpgrade(target: UpgradeTarget): Promise<void> {
+    const host = upgradeHostOf(target, versionHosts)
+    await publishCurrent()
+    try {
+      const run =
+        target.id === 'workflow:local'
+          ? await deps.runLocalUpgrade({
+              flowctlPath: await readConfiguredFlowctlPath(),
+              target: 'workflow'
+            })
+          : await deps.runWslUpgrade({
+              distro: host.distro ?? '',
+              flowctlPath: await wslUpgradeFlowctlPath(host)
+            })
+      targetResults.set(target.id, upgradeResultViewOf(run, target.current, deps.now()))
+    } catch (error) {
+      targetResults.set(target.id, {
+        status: 'failed',
+        from: target.current,
+        to: null,
+        reason: conciseError(errorMessage(error)),
+        rollback: null,
+        approval: null,
+        at: deps.now()
+      })
+    }
+    // The command is over: unblock the host before reading its new version and refreshing it.
+    upgradeJob = null
+    if (closed) return
+    await requeryUpgradeHost(host)
+    await publishCurrent()
+    refreshUpgradeHost(target)
+  }
+
+  /** Removes the pending plugin-upgrade record; used once its result is final without a reload. */
+  async function clearPendingPluginUpgrade(): Promise<void> {
+    try {
+      await orca.storage.delete(PENDING_PLUGIN_UPGRADE_KEY)
+    } catch {
+      // A failed delete only risks showing a result twice; the upgrade itself already finished.
+    }
+  }
+
+  /**
+   * Runs one plugin upgrade. Orca replaces and reloads the plugin mid-command, so the pending
+   * record is written first; only a result that means「no reload is coming」 clears it here.
+   */
+  async function runPluginUpgrade(target: UpgradeTarget): Promise<void> {
+    const host = upgradeHostOf(target, versionHosts)
+    const record: PendingPluginUpgrade = {
+      from: target.current ?? '',
+      to: target.latest,
+      startedAt: deps.now()
+    }
+    try {
+      await orca.storage.set(PENDING_PLUGIN_UPGRADE_KEY, record as unknown as JsonValue)
+    } catch {
+      // Without the record the next worker cannot reconcile a reload, but the upgrade still runs.
+    }
+    await publishCurrent()
+    let run: UpgradeRunResult
+    try {
+      run = await deps.runLocalUpgrade({
+        flowctlPath: await readConfiguredFlowctlPath(),
+        target: 'plugin'
+      })
+    } catch (error) {
+      run = { status: 'error', message: conciseError(errorMessage(error)) }
+    }
+    const view = upgradeResultViewOf(run, target.current, deps.now())
+    targetResults.set('plugin', view)
+    // failed / approval_required / refused / up-to-date all leave the old plugin in place.
+    if (
+      view.status === 'failed' ||
+      view.status === 'approval_required' ||
+      view.status === 'refused' ||
+      view.status === 'up-to-date'
+    ) {
+      await clearPendingPluginUpgrade()
+    }
+    // The command is over: unblock the host before reading the plugin's new version row.
+    upgradeJob = null
+    if (closed) return
+    await requeryUpgradeHost(host)
+    await publishCurrent()
+  }
+
+  function unknownPluginResultView(): UpgradeResultView {
+    return {
+      status: 'unknown',
+      from: null,
+      to: null,
+      reason: null,
+      rollback: null,
+      approval: null,
+      at: deps.now()
+    }
+  }
+
+  /**
+   * Reconciles the pending plugin-upgrade record the previous worker left behind: a matching
+   * version means it succeeded, ten minutes without a match means the result is unknown.
+   * Answers whether a record existed, so `start` can publish the reconciled state.
+   */
+  async function reconcilePendingPluginUpgrade(): Promise<boolean> {
+    if (closed) return false
+    let record: PendingPluginUpgrade | null = null
+    try {
+      record = parsePendingPluginUpgrade(await orca.storage.get(PENDING_PLUGIN_UPGRADE_KEY))
+    } catch {
+      // Unreadable storage cannot be reconciled; a still-running upgrade reports its own result.
+      return false
+    }
+    if (record === null) return false
+    if (record.to !== null && record.to === `v${deps.pluginVersion}`) {
+      targetResults.set('plugin', {
+        status: 'upgraded',
+        from: record.from,
+        to: record.to,
+        reason: null,
+        rollback: null,
+        approval: null,
+        at: deps.now()
+      })
+      await clearPendingPluginUpgrade()
+      return true
+    }
+    if (deps.now() - record.startedAt >= PLUGIN_UPGRADE_UNKNOWN_AFTER_MS) {
+      targetResults.set('plugin', unknownPluginResultView())
+      await clearPendingPluginUpgrade()
+      return true
+    }
+    // The plugin may still be replacing and reloading: keep the job visible until the deadline.
+    upgradeJob = { targetId: 'plugin', startedAt: record.startedAt }
+    const remainingMs = PLUGIN_UPGRADE_UNKNOWN_AFTER_MS - (deps.now() - record.startedAt)
+    pendingPluginUpgradeTimer = deps.setTimer(() => {
+      void (async () => {
+        pendingPluginUpgradeTimer = null
+        upgradeJob = null
+        targetResults.set('plugin', unknownPluginResultView())
+        await clearPendingPluginUpgrade()
+        await publishCurrent()
+      })().catch((error) => {
+        orca.log(`flow plugin upgrade reconcile failed: ${errorMessage(error)}`)
+      })
+    }, remainingMs)
+    return true
+  }
+
+  /** Re-reads the upgraded host's version without querying the other hosts. */
+  async function requeryUpgradeHost(host: VersionHost): Promise<void> {
+    const key = host.hostId ?? 'local'
+    try {
+      recordVersionResult(
+        key,
+        await (host.hostId === null
+          ? deps.runLocalVersion({
+              flowctlPath: await readConfiguredFlowctlPath(),
+              refresh: false
+            })
+          : deps.runWslVersion({
+              distro: host.distro ?? '',
+              flowctlPath: await wslUpgradeFlowctlPath(host),
+              refresh: false
+            }))
+      )
+    } catch (error) {
+      recordVersionResult(key, { status: 'error', message: errorMessage(error) })
+    }
+    upgradeTargets = buildUpgradeTargets(versionHosts, versionResults, deps.wslEnabled, deps.pluginVersion)
+    applyTargetResults()
+  }
+
+  /** One full refresh round over the upgraded host's projects, now that it is unblocked. */
+  function refreshUpgradeHost(target: UpgradeTarget): void {
+    const hostId =
+      target.id === 'workflow:local'
+        ? 'local'
+        : target.id === 'plugin'
+          ? null
+          : target.hostId
+    if (hostId === null) return
+    const projectIds = [...projectStates.values()]
+      .filter((state) => state.project.hostId === hostId)
+      .map((state) => state.project.projectId)
+    if (projectIds.length > 0) scheduler.requestRefresh(projectIds)
   }
 
   function applyRefreshFailure(state: ProjectState, error: unknown): void {
@@ -301,30 +932,33 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
       const configuredWslFlowctlPath = await readConfiguredWslFlowctlPath()
       let loaded: LoadedFlowctl | null = null
       let localFlowctlError: string | null = null
-      try {
-        loaded = await deps.loadStatusModel(configured)
-        // Full refreshes re-read the version every time; a partial round only does so to
-        // recover from an earlier flowctl load failure.
-        if (selection === 'all' || workflowVersionNeedsReread) {
-          workflowVersion = await workflowVersionOf(loaded)
-          workflowVersionNeedsReread = false
+      if (upgradeJob !== null && upgradeJob.targetId === 'workflow:local') {
+        // checkout/install are replacing the local flowctl files during this upgrade; importing
+        // them now could read a half-written module. Keep the last successfully loaded graph.
+        loaded = loadedFlowctl
+      } else {
+        try {
+          loaded = await deps.loadStatusModel(configured)
+          loadedFlowctl = loaded
+        } catch (error) {
+          localFlowctlError = errorMessage(error)
         }
-      } catch (error) {
-        workflowVersion = null
-        workflowVersionNeedsReread = true
-        localFlowctlError = errorMessage(error)
       }
 
       // Non-Windows keeps the v0.3 behavior. Windows continues because each WSL
       // distribution has its own flowctl.
       if (localFlowctlError !== null && !deps.wslEnabled) {
+        versionHosts = []
+        const versionQuery = startVersionCheckIfDue(versionHosts)
+        if (versionQuery !== null) await versionQuery
         await publish(
           aggregateSnapshot({
             refreshedAt: deps.now(),
             error: { kind: 'flowctl_missing', message: localFlowctlError },
             flowctlPath: configured ?? DEFAULT_FLOWCTL_PATH,
-            versions: snapshotVersions(),
-            wslWorkflows: [],
+            upgrades: upgradeTargets,
+            upgradeCheck: upgradeCheckState(),
+            upgradeJob,
             hostErrors: [],
             projects: [],
             workspaces: [],
@@ -370,21 +1004,11 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
                     ? '未连接：在 Orca 里连接该 WSL host 后自动恢复'
                     : `读取项目失败：${conciseError(errorMessage(error))}`
               })
-              wslWorkflowVersions.delete(environment.hostId)
               continue
             }
 
             const projects = wslProjectRecords(environment, repositories)
             wslListed.push(...projects)
-            if (projects.length === 0) {
-              wslWorkflowVersions.delete(environment.hostId)
-              continue
-            }
-            wslWorkflowVersions.set(environment.hostId, {
-              hostId: environment.hostId,
-              hostLabel: environment.hostLabel,
-              workflow: wslWorkflowVersions.get(environment.hostId)?.workflow ?? null
-            })
 
             let worktrees: WslWorktree[]
             try {
@@ -408,17 +1032,21 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
             message: `读取 environment 列表失败：${conciseError(errorMessage(error))}`
           })
         }
-      } else {
-        wslWorkflowVersions.clear()
       }
+
+      // Version queries are independent of statusModel, so they start now and land in this
+      // round's snapshot while the repository statuses refresh.
+      versionHosts = versionHostsOf(loaded, configured, wslListed, configuredWslFlowctlPath)
+      const versionQuery = startVersionCheckIfDue(versionHosts)
 
       // `project.list` may also describe the same WSL repository on a non-local host. The
       // local source keeps only `hostId === 'local'`, so these qualified WSL rows are the
       // only representation and cannot render twice. Without a local flowctl, Windows
       // projects are left out instead of each showing the same error (WSL-only setups).
       const listed: ProjectRecord[] = [...(loaded === null ? [] : localListed), ...wslListed]
-      const targets =
+      const targets = (
         selection === 'all' ? listed : listed.filter((project) => selection.has(project.projectId))
+      ).filter((project) => !isProjectPausedForUpgrade(project))
       const nextStates = new Map<string, ProjectState>()
       for (const project of listed) {
         const previous = projectStates.get(project.projectId)
@@ -453,14 +1081,6 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
             state.cooldownUntil = result.model.cooldown?.until ?? null
             state.throttle = result.model.throttle ?? null
             state.dataGeneratedAt = result.model.cache?.generatedAt ?? null
-            if (project.hostId !== null) {
-              const existing = wslWorkflowVersions.get(project.hostId)
-              wslWorkflowVersions.set(project.hostId, {
-                hostId: project.hostId,
-                hostLabel: project.hostLabel ?? existing?.hostLabel ?? project.hostId,
-                workflow: result.flowctlVersion
-              })
-            }
           } catch (refreshError) {
             applyRefreshFailure(state, refreshError)
           }
@@ -472,7 +1092,11 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
               git: io.git,
               orca: io.orca,
               cwd: project.path,
-              cleanup: false
+              cleanup: false,
+              // The copied flowctl's version overview cannot locate the real checkout, so it
+              // must write its cache into the copy's private state dir instead of the shared
+              // version-check.json that terminal flowctl commands rely on.
+              stateDir: loaded.stateDir
             })
             // A cooldown without a local snapshot is an empty model; keep the last data.
             const emptyCooldown = model.cooldown != null && model.cache == null
@@ -501,6 +1125,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         listErrors.length === 0
           ? null
           : { kind: 'project_list_failed' as const, message: listErrors.join('；') }
+      if (versionQuery !== null) await versionQuery
       await publish(
         aggregateSnapshot({
           refreshedAt: deps.now(),
@@ -508,8 +1133,9 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
             ? { kind: 'flowctl_missing', message: localFlowctlError ?? '' }
             : listError,
           flowctlPath: loaded?.path ?? configured ?? DEFAULT_FLOWCTL_PATH,
-          versions: snapshotVersions(),
-          wslWorkflows: snapshotWslWorkflows(),
+          upgrades: upgradeTargets,
+          upgradeCheck: upgradeCheckState(),
+          upgradeJob,
           hostErrors,
           projects: flowctlMissing ? [] : snapshotInputs(),
           workspaces: mappedWorkspaces,
@@ -544,6 +1170,41 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
   orca.panels.handle('flow.refresh', async () => {
     scheduler.requestAll()
     return { ...current, refreshing: true }
+  })
+
+  orca.panels.handle('flow.checkUpdates', async () => {
+    const immediate: FlowPanelSnapshot = {
+      ...current,
+      upgradeCheck: { checking: true, checkedAt: upgradeCheckedAt }
+    }
+    // A running check may be the cached startup query; queue a real --refresh behind it
+    // instead of silently degrading the button to「already checked」.
+    if (closed) return immediate
+    if (versionCheckRunning) {
+      pendingVersionRefresh = true
+      return immediate
+    }
+    startForcedVersionCheck()
+    return immediate
+  })
+
+  orca.panels.handle('flow.upgrade', async ({ targetId }) => {
+    if (closed) return { accepted: false, reason: '插件已停止' }
+    if (upgradeJob !== null) return { accepted: false, reason: '已有升级任务在运行' }
+    const target = upgradeTargets.find((candidate) => candidate.id === targetId)
+    if (target === undefined || !target.upgradable) {
+      return { accepted: false, reason: '目标不可升级' }
+    }
+    // The Windows plugin row without a local flowctl only offers a manual command.
+    if (target.kind === 'plugin' && !versionResults.has('local')) {
+      return { accepted: false, reason: '目标不可升级' }
+    }
+    upgradeJob = { targetId, startedAt: deps.now() }
+    const run = target.kind === 'plugin' ? runPluginUpgrade(target) : runUpgrade(target)
+    void run.catch((error) => {
+      orca.log(`flow upgrade failed: ${errorMessage(error)}`)
+    })
+    return { accepted: true, reason: null }
   })
 
   orca.panels.handle('flow.open', async ({ projectId, flowId }) => {
@@ -595,9 +1256,14 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         // Storage only speeds up the first paint; start even when it is unreadable.
       }
       if (replayed !== null) {
-        current = replayed
-        orca.panels.post('flow.changed', { snapshot: replayed })
-        await updateStatusBar(replayed)
+        // A stored upgrade job belonged to the previous worker process; it cannot still run.
+        current = { ...replayed, upgradeJob: null }
+        orca.panels.post('flow.changed', { snapshot: current })
+        await updateStatusBar(current)
+      }
+      // A pending plugin upgrade may have been left by the worker Orca just replaced.
+      if (await reconcilePendingPluginUpgrade()) {
+        await publishCurrent()
       }
       // Orca marks a worker errored when activation takes too long. The first GitHub
       // round can be slow, so readiness must not depend on network latency.
@@ -607,6 +1273,10 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     },
     async stop(): Promise<void> {
       closed = true
+      if (pendingPluginUpgradeTimer !== null) {
+        deps.clearTimer(pendingPluginUpgradeTimer)
+        pendingPluginUpgradeTimer = null
+      }
       scheduler.stop()
       eventSubscription?.dispose()
       eventSubscription = null

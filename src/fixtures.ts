@@ -1,4 +1,10 @@
-import type { FlowPanelSnapshot, ProjectSection, StatusModel } from './protocol'
+import type {
+  FlowPanelSnapshot,
+  ProjectSection,
+  StatusModel,
+  UpgradeResultView,
+  UpgradeTarget
+} from './protocol'
 import { PLUGIN_VERSION } from './version'
 
 function statusModelFixture(overrides?: Partial<StatusModel>): StatusModel {
@@ -19,13 +25,167 @@ const REFRESHED_AT = 1_766_000_000_000
 export const GITHUB_DATA_GENERATED_AT = REFRESHED_AT - 2 * 60_000
 export const GITHUB_COOLDOWN_UNTIL = REFRESHED_AT + 10 * 60_000
 export const GITHUB_THROTTLE_RESET_AT = REFRESHED_AT + 30 * 60_000
-export const KNOWN_WORKFLOW_VERSION = 'orca-workflow v1.3.0-12-g298a749 (298a749)'
-export const WSL_WORKFLOW_VERSION = 'orca-workflow v1.3.0-15-gabcdef1 (abcdef1)'
+export const WSL_WORKFLOW_VERSION = 'v1.3.0-15-gabcdef1'
+export const UPGRADE_CHECKED_AT = REFRESHED_AT - 3 * 60 * 60 * 1000
 
-function versions(known: boolean): FlowPanelSnapshot['versions'] {
+function upgradeTarget(overrides: Partial<UpgradeTarget>): UpgradeTarget {
   return {
-    plugin: PLUGIN_VERSION,
-    workflow: known ? KNOWN_WORKFLOW_VERSION : null
+    id: 'plugin',
+    kind: 'plugin',
+    hostId: null,
+    label: '面板插件（本机）',
+    current: `v${PLUGIN_VERSION}`,
+    latest: `v${PLUGIN_VERSION}`,
+    newer: [],
+    upgradable: false,
+    note: null,
+    error: null,
+    manualCommand: null,
+    result: null,
+    ...overrides
+  }
+}
+
+function currentUpgrades(): UpgradeTarget[] {
+  return [
+    upgradeTarget({ id: 'plugin' }),
+    upgradeTarget({
+      id: 'workflow:local',
+      kind: 'workflow',
+      label: 'orca-workflow（本机）',
+      current: 'v1.4.0',
+      latest: 'v1.4.0'
+    })
+  ]
+}
+
+function upgradeCheck(overrides?: Partial<FlowPanelSnapshot['upgradeCheck']>): FlowPanelSnapshot['upgradeCheck'] {
+  return { checking: false, checkedAt: UPGRADE_CHECKED_AT, ...overrides }
+}
+
+export function upgradableSnapshot(): FlowPanelSnapshot {
+  const base = normalSnapshot()
+  return {
+    ...base,
+    upgrades: [
+      upgradeTarget({
+        current: `v${PLUGIN_VERSION}`,
+        latest: 'v0.5.0',
+        newer: ['v0.5.0'],
+        upgradable: true
+      }),
+      upgradeTarget({
+        id: 'workflow:local',
+        kind: 'workflow',
+        label: 'orca-workflow（本机）',
+        current: 'v1.4.0',
+        latest: 'v1.6.0',
+        newer: ['v1.6.0', 'v1.5.1', 'v1.5.0'],
+        upgradable: true
+      }),
+      upgradeTarget({
+        id: 'workflow:wsl:ubuntu-24.04',
+        kind: 'workflow',
+        hostId: 'wsl:ubuntu-24.04',
+        label: 'orca-workflow（WSL · Ubuntu-24.04）',
+        current: 'v1.3.0',
+        latest: 'v1.6.0',
+        newer: ['v1.6.0', 'v1.5.1', 'v1.5.0', 'v1.4.0'],
+        upgradable: true
+      })
+    ]
+  }
+}
+
+export function upgradableNoteSnapshot(): FlowPanelSnapshot {
+  const base = upgradableSnapshot()
+  return {
+    ...base,
+    upgrades: [
+      (base.upgrades[0] as UpgradeTarget),
+      upgradeTarget({
+        id: 'workflow:local',
+        kind: 'workflow',
+        label: 'orca-workflow（本机）',
+        current: 'v1.4.1-3-g9f2c1aa',
+        latest: null,
+        note: '开发检出，请手动 git 管理'
+      }),
+      upgradeTarget({
+        id: 'workflow:wsl:ubuntu-24.04',
+        kind: 'workflow',
+        hostId: 'wsl:ubuntu-24.04',
+        label: 'orca-workflow（WSL · Ubuntu-24.04）',
+        note: '需要 orca-workflow v1.4.0 以上才能在面板查询和升级'
+      })
+    ]
+  }
+}
+
+export const UPGRADE_STARTED_AT = REFRESHED_AT - 30_000
+
+export function upgradingSnapshot(): FlowPanelSnapshot {
+  const base = upgradableSnapshot()
+  return {
+    ...base,
+    upgradeJob: { targetId: 'workflow:local', startedAt: UPGRADE_STARTED_AT }
+  }
+}
+
+export function upgradeResultSnapshot(): FlowPanelSnapshot {
+  const base = upgradableSnapshot()
+  const plugin = base.upgrades[0] as UpgradeTarget
+  const local = base.upgrades[1] as UpgradeTarget
+  const wsl = base.upgrades[2] as UpgradeTarget
+  const failed: UpgradeResultView = {
+    status: 'failed',
+    from: 'v1.4.0',
+    to: null,
+    reason: 'git checkout --detach v1.6.0 失败：冲突',
+    rollback: 'git -C ~/orca-workflow checkout v1.4.0',
+    approval: null,
+    at: REFRESHED_AT - 60_000
+  }
+  const upgraded: UpgradeResultView = {
+    status: 'upgraded',
+    from: 'v1.3.0',
+    to: 'v1.6.0',
+    reason: null,
+    rollback: null,
+    approval: null,
+    at: REFRESHED_AT - 45_000
+  }
+  return {
+    ...base,
+    upgrades: [
+      { ...plugin, result: null },
+      { ...local, result: failed },
+      { ...wsl, current: 'v1.6.0', newer: [], upgradable: false, result: upgraded }
+    ]
+  }
+}
+
+export function pluginApprovalResultSnapshot(): FlowPanelSnapshot {
+  const base = upgradableSnapshot()
+  const approval: UpgradeResultView = {
+    status: 'approval_required',
+    from: `v${PLUGIN_VERSION}`,
+    to: 'v0.5.0',
+    reason: '面板插件 v0.5.0 申请了新的权限',
+    rollback: null,
+    approval: {
+      access: ['workspace:read', 'workspace:write'],
+      command: 'orca plugin update allanpk716.flow --approve 8f3c9a21'
+    },
+    at: REFRESHED_AT - 50_000
+  }
+  return {
+    ...base,
+    upgrades: [
+      { ...(base.upgrades[0] as UpgradeTarget), result: approval },
+      base.upgrades[1] as UpgradeTarget,
+      base.upgrades[2] as UpgradeTarget
+    ]
   }
 }
 
@@ -217,8 +377,9 @@ export function normalSnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 2, actions: 3, running: 4 },
     github: { cooldownUntil: null, throttle: null },
-    versions: versions(true),
-    wslWorkflows: [],
+    upgrades: currentUpgrades(),
+    upgradeCheck: upgradeCheck(),
+    upgradeJob: null,
     hostErrors: [],
     projects: [alpha, proxy]
   }
@@ -232,8 +393,9 @@ export function emptySnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
-    versions: versions(true),
-    wslWorkflows: [],
+    upgrades: currentUpgrades(),
+    upgradeCheck: upgradeCheck(),
+    upgradeJob: null,
     hostErrors: [],
     projects: []
   }
@@ -247,8 +409,9 @@ export function flowctlMissingSnapshot(): FlowPanelSnapshot {
     flowctlPath: '~/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
-    versions: versions(false),
-    wslWorkflows: [],
+    upgrades: [upgradeTarget({ latest: null })],
+    upgradeCheck: upgradeCheck({ checkedAt: null }),
+    upgradeJob: null,
     hostErrors: [],
     projects: []
   }
@@ -318,8 +481,9 @@ export function projectListFailedSnapshot(): FlowPanelSnapshot {
     flowctlPath: '/Users/demo/.claude/skills/flow/flowctl.mjs',
     totals: { projects: 0, actions: 0, running: 0 },
     github: { cooldownUntil: null, throttle: null },
-    versions: versions(true),
-    wslWorkflows: [],
+    upgrades: currentUpgrades(),
+    upgradeCheck: upgradeCheck(),
+    upgradeJob: null,
     hostErrors: [],
     projects: []
   }
@@ -357,12 +521,18 @@ export function wslSnapshot(): FlowPanelSnapshot {
   return {
     ...base,
     totals: { projects: 3, actions: 3, running: 5 },
-    wslWorkflows: [
-      {
+    upgrades: [
+      ...currentUpgrades(),
+      upgradeTarget({
+        id: 'workflow:wsl:ubuntu-24.04',
+        kind: 'workflow',
         hostId: 'wsl:ubuntu-24.04',
-        hostLabel: 'Ubuntu-24.04 (WSL)',
-        workflow: WSL_WORKFLOW_VERSION
-      }
+        label: 'orca-workflow（WSL · Ubuntu-24.04）',
+        current: WSL_WORKFLOW_VERSION,
+        latest: 'v1.4.0',
+        newer: ['v1.4.0'],
+        upgradable: true
+      })
     ],
     hostErrors: [
       {

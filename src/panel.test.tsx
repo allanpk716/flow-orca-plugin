@@ -8,19 +8,20 @@ import {
   GITHUB_COOLDOWN_UNTIL,
   GITHUB_DATA_GENERATED_AT,
   GITHUB_THROTTLE_RESET_AT,
-  KNOWN_WORKFLOW_VERSION,
   normalSnapshot,
   projectListFailedSnapshot,
   repoFailedSnapshot,
+  upgradableNoteSnapshot,
+  upgradableSnapshot,
+  UPGRADE_CHECKED_AT,
+  upgradeResultSnapshot,
+  upgradingSnapshot,
   WSL_WORKFLOW_VERSION,
   wslSnapshot
 } from './fixtures'
 import * as panel from './panel'
 import type { FlowPanelSnapshot } from './protocol'
 import { PLUGIN_VERSION } from './version'
-
-const knownFooterText = `Flow 插件 v${PLUGIN_VERSION} · ${KNOWN_WORKFLOW_VERSION}`
-const unknownFooterText = `Flow 插件 v${PLUGIN_VERSION} · orca-workflow 版本未知`
 
 function snapshotHost(snapshot: FlowPanelSnapshot, requests: Record<string, unknown> = {}) {
   return mockHost({
@@ -124,7 +125,7 @@ test('renders Flow groups with their actions and orphan action groups', async ()
   assert.ok(view.find({ text: '■■□□□ 2/5' }))
   assert.ok(view.find({ role: 'button', text: '刷新' }))
   assert.ok(view.find({ label: '打开 alpha-repo' }))
-  assert.equal(view.findAll({ type: 'Separator' }).length, 1)
+  assert.equal(view.findAll({ type: 'Separator' }).length, 2)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.refusals, [])
@@ -147,9 +148,10 @@ test('renders WSL host labels, disconnected notices, and environment versions', 
       text: 'Ubuntu-24.04-2 (WSL) 未连接：在 Orca 里连接该 WSL host 后自动恢复'
     })
   )
+  await view.press({ role: 'button', text: /版本与升级/ })
   assert.ok(
     view.find({
-      text: `Ubuntu-24.04 (WSL) · ${WSL_WORKFLOW_VERSION}`
+      text: `当前：${WSL_WORKFLOW_VERSION}`
     })
   )
   assert.deepEqual(view.errors, [])
@@ -215,36 +217,370 @@ test('renders the Flow number and its long title as one wrapping unit', async ()
   await view.unmount()
 })
 
-test('renders the version footer at the bottom of the panel', async () => {
-  const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
+test('renders the collapsed version section with the upgradable badge', async () => {
+  const view = await mount(panel, { host: snapshotHost(upgradableSnapshot()) })
 
-  const footer = view.find({ type: 'Text', text: knownFooterText })
-  if (footer == null) throw new Error('missing version footer')
-  assert.equal(footer.props.muted, true)
-  assert.equal(footer.props.size, 'xs')
-  assert.equal(view.find({ role: 'button', text: knownFooterText }), null)
-
-  const tree = view.tree()
-  if (typeof tree === 'string' || tree === null) throw new Error('missing panel tree')
-  const children = tree.children ?? []
-  const last = children[children.length - 1]
-  if (last === undefined || typeof last === 'string') throw new Error('missing footer node')
-  assert.equal(last.type, 'Text')
-  assert.equal(last.props?.muted, true)
-  assert.equal(last.props?.size, 'xs')
-  assert.deepEqual(last.children, [knownFooterText])
+  assert.ok(view.find({ role: 'button', text: /版本与升级/ }))
+  assert.ok(view.find({ text: '3 个可升级' }))
+  assert.ok(view.find({ role: 'button', text: '检查更新' }))
+  assert.ok(view.find({ type: 'Text', text: /^上次检查：/ }))
+  assert.equal(view.find({ text: '面板插件（本机）' }), null)
+  assert.equal(view.find({ text: '较新版本：v1.6.0、v1.5.1、v1.5.0' }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
 
-test('renders the unknown workflow footer when the version is unavailable', async () => {
-  const snapshot = normalSnapshot()
-  snapshot.versions = { ...snapshot.versions, workflow: null }
-  const view = await mount(panel, { host: snapshotHost(snapshot) })
+test('hides the badge when every target is current', async () => {
+  const view = await mount(panel, { host: snapshotHost(normalSnapshot()) })
 
-  assert.ok(view.find({ type: 'Text', text: unknownFooterText }))
-  assert.equal(view.find({ text: knownFooterText }), null)
+  assert.equal(view.find({ text: '0 个可升级' }), null)
+  assert.equal(view.find({ text: /个可升级/ }), null)
+  await view.press({ role: 'button', text: /版本与升级/ })
+  assert.ok(view.find({ text: '已是最新' }))
+  assert.equal(view.find({ role: 'button', text: '升级' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('expands the version section and renders each upgrade row', async () => {
+  const view = await mount(panel, { host: snapshotHost(upgradableSnapshot()) })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  const pluginHeader = view.find({ testId: 'upgrade-header-plugin' })
+  if (pluginHeader == null) throw new Error('missing plugin upgrade row')
+  assert.ok(pluginHeader.text.includes('面板插件（本机）'))
+  const pluginVersions = view.find({ testId: 'upgrade-versions-plugin' })
+  if (pluginVersions == null) throw new Error('missing plugin upgrade versions')
+  assert.ok(pluginVersions.text.includes(`当前：v${PLUGIN_VERSION}`))
+  assert.ok(pluginVersions.text.includes('最新：v0.5.0'))
+  assert.ok(pluginVersions.text.includes('较新版本：v0.5.0'))
+  const upgradeButton = view.find({ role: 'button', text: '升级' })
+  assert.ok(upgradeButton !== null)
+  // The plugin row's button is wired too; only a running job disables it.
+  assert.equal(upgradeButton.disabled, false)
+
+  const localHeader = view.find({ testId: 'upgrade-header-workflow:local' })
+  if (localHeader == null) throw new Error('missing local workflow upgrade row')
+  assert.ok(localHeader.text.includes('orca-workflow（本机）'))
+  const localVersions = view.find({ testId: 'upgrade-versions-workflow:local' })
+  if (localVersions == null) throw new Error('missing local workflow upgrade versions')
+  assert.ok(localVersions.text.includes('当前：v1.4.0'))
+  assert.ok(localVersions.text.includes('较新版本：v1.6.0、v1.5.1、v1.5.0'))
+  assert.ok(view.find({ text: 'orca-workflow（WSL · Ubuntu-24.04）' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('shows notes, errors, and the manual command in upgrade rows', async () => {
+  const snapshot = upgradableNoteSnapshot()
+  const plugin = snapshot.upgrades[0]
+  if (plugin === undefined) throw new Error('missing plugin target')
+  plugin.latest = 'v0.5.0'
+  plugin.upgradable = true
+  plugin.manualCommand = 'orca plugin update allanpk716.flow'
+  const wsl = snapshot.upgrades[2]
+  if (wsl === undefined) throw new Error('missing WSL target')
+  wsl.error = 'network unreachable'
+  wsl.current = 'v1.3.0'
+  wsl.latest = 'v1.6.0'
+  wsl.upgradable = false
+  const copied: { text: string }[] = []
+  const host = snapshotHost(snapshot, {
+    'flow.copy': (input: { text: string }) => {
+      copied.push(input)
+      return { copied: true }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(view.find({ text: '开发检出，请手动 git 管理' }))
+  assert.ok(view.find({ text: '需要 orca-workflow v1.4.0 以上才能在面板查询和升级' }))
+  assert.ok(view.find({ text: '查询失败：network unreachable' }))
+  assert.ok(view.find({ text: 'orca plugin update allanpk716.flow' }))
+  await view.press({ testId: 'upgrade-copy-plugin' })
+  assert.deepEqual(copied, [{ text: 'orca plugin update allanpk716.flow' }])
+  assert.equal(view.find({ role: 'button', text: '升级' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('checks updates and shows the spinner until the worker answers', async () => {
+  const requested: string[] = []
+  const checking = { ...upgradableSnapshot(), upgradeCheck: { checking: true, checkedAt: UPGRADE_CHECKED_AT } }
+  const completed = { ...normalSnapshot(), upgradeCheck: { checking: false, checkedAt: UPGRADE_CHECKED_AT + 1_000 } }
+  const host = snapshotHost(upgradableSnapshot(), {
+    'flow.checkUpdates': () => {
+      requested.push('flow.checkUpdates')
+      return checking
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: '检查更新' })
+
+  assert.deepEqual(requested, ['flow.checkUpdates'])
+  assert.ok(view.find({ type: 'Spinner', label: '正在检查更新' }))
+  assert.ok(view.find({ role: 'button', text: '检查更新' })?.disabled)
+  await view.post('flow.changed', { snapshot: completed })
+  await view.press({ role: 'button', text: /版本与升级/ })
+  assert.equal(view.find({ type: 'Spinner', label: '正在检查更新' }), null)
+  assert.equal(view.find({ text: '3 个可升级' }), null)
+  assert.ok(view.find({ text: '已是最新' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('opens the upgrade confirm area and cancels it without a request', async () => {
+  const requested: { targetId: string }[] = []
+  const host = snapshotHost(upgradableSnapshot(), {
+    'flow.upgrade': (input: { targetId: string }) => {
+      requested.push(input)
+      return { accepted: true, reason: null }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-action-workflow:local' })
+  assert.ok(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
+  assert.ok(view.find({ text: '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会被拒绝' }))
+  assert.ok(view.find({ role: 'button', text: '确认升级' }))
+
+  await view.press({ testId: 'upgrade-cancel-workflow:local' })
+  assert.equal(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }), null)
+  assert.equal(view.find({ role: 'button', text: '确认升级' }), null)
+  assert.deepEqual(requested, [])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('confirms a workflow upgrade and shows the running job', async () => {
+  const requested: { targetId: string }[] = []
+  const host = snapshotHost(upgradableSnapshot(), {
+    'flow.upgrade': (input: { targetId: string }) => {
+      requested.push(input)
+      return { accepted: true, reason: null }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-action-workflow:local' })
+  await view.press({ testId: 'upgrade-confirm-workflow:local' })
+  assert.deepEqual(requested, [{ targetId: 'workflow:local' }])
+  assert.equal(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }), null)
+
+  await view.post('flow.changed', { snapshot: upgradingSnapshot() })
+  assert.ok(view.find({ type: 'Spinner', label: '正在升级' }))
+  assert.ok(view.find({ text: '正在升级…' }))
+  const wslButton = view.find({ testId: 'upgrade-action-workflow:wsl:ubuntu-24.04' })
+  assert.ok(wslButton != null)
+  assert.equal(wslButton.disabled, true)
+  const pluginButton = view.find({ testId: 'upgrade-action-plugin' })
+  assert.ok(pluginButton != null)
+  assert.equal(pluginButton.disabled, true)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('shows the rejection reason when the worker refuses a confirmed upgrade', async () => {
+  const requested: { targetId: string }[] = []
+  const host = snapshotHost(upgradableSnapshot(), {
+    'flow.upgrade': (input: { targetId: string }) => {
+      requested.push(input)
+      return { accepted: false, reason: '已有升级任务在运行' }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-action-workflow:local' })
+  await view.press({ testId: 'upgrade-confirm-workflow:local' })
+  assert.deepEqual(requested, [{ targetId: 'workflow:local' }])
+  // The confirm area stays available for a retry, and the worker's reason is visible.
+  assert.ok(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
+  assert.ok(view.find({ text: '无法升级：已有升级任务在运行' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('confirms a plugin upgrade and shows the running job in the plugin row', async () => {
+  const requested: { targetId: string }[] = []
+  const host = snapshotHost(upgradableSnapshot(), {
+    'flow.upgrade': (input: { targetId: string }) => {
+      requested.push(input)
+      return { accepted: true, reason: null }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-action-plugin' })
+  assert.ok(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.5.0` }))
+  assert.ok(view.find({ text: '升级后面板会自动重载' }))
+  await view.press({ testId: 'upgrade-confirm-plugin' })
+  assert.deepEqual(requested, [{ targetId: 'plugin' }])
+  assert.equal(view.find({ text: `将 面板插件（本机） 从 v${PLUGIN_VERSION} 升到 v0.5.0` }), null)
+
+  const jobSnapshot: FlowPanelSnapshot = {
+    ...upgradableSnapshot(),
+    upgradeJob: { targetId: 'plugin', startedAt: UPGRADE_CHECKED_AT + 2_000 }
+  }
+  await view.post('flow.changed', { snapshot: jobSnapshot })
+  const pluginRow = view.find({ testId: 'upgrade-header-plugin' })
+  if (pluginRow == null) throw new Error('missing plugin upgrade row')
+  assert.ok(pluginRow.text.includes('正在升级…'))
+  const localButton = view.find({ testId: 'upgrade-action-workflow:local' })
+  assert.ok(localButton != null)
+  assert.equal(localButton.disabled, true)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders workflow upgrade results, including the rollback copy button', async () => {
+  const snapshot = upgradeResultSnapshot()
+  const copied: { text: string }[] = []
+  const host = snapshotHost(snapshot, {
+    'flow.copy': (input: { text: string }) => {
+      copied.push(input)
+      return { copied: true }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(view.find({ text: 'orca-workflow 已从 v1.3.0 升到 v1.6.0；重开 agent 会话后生效' }))
+  assert.ok(view.find({ text: '升级失败：git checkout --detach v1.6.0 失败：冲突' }))
+  assert.ok(view.find({ text: '退回：git -C ~/orca-workflow checkout v1.4.0' }))
+  await view.press({ testId: 'upgrade-rollback-copy-workflow:local' })
+  assert.deepEqual(copied, [{ text: 'git -C ~/orca-workflow checkout v1.4.0' }])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders a plugin approval result with the permission list and copyable command', async () => {
+  const snapshot = upgradableSnapshot()
+  const plugin = snapshot.upgrades[0]
+  if (plugin === undefined) throw new Error('missing plugin target')
+  plugin.result = {
+    status: 'approval_required',
+    from: `v${PLUGIN_VERSION}`,
+    to: 'v0.5.0',
+    reason: '面板插件 v0.5.0 申请了新的权限',
+    rollback: null,
+    approval: {
+      access: ['workspace:read', 'workspace:write'],
+      command: 'orca plugin update allanpk716.flow --approve 8f3c9a21'
+    },
+    at: UPGRADE_CHECKED_AT + 1_000
+  }
+  const copied: { text: string }[] = []
+  const host = snapshotHost(snapshot, {
+    'flow.copy': (input: { text: string }) => {
+      copied.push(input)
+      return { copied: true }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(view.find({ text: '新版本申请了新的权限，需要你在终端确认' }))
+  assert.ok(view.find({ text: 'workspace:read、workspace:write' }))
+  assert.ok(view.find({ text: 'orca plugin update allanpk716.flow --approve 8f3c9a21' }))
+  // The panel never approves for the user: no approve button, only a copyable command.
+  assert.equal(view.find({ role: 'button', text: /--approve/ }), null)
+  await view.press({ testId: 'upgrade-approval-copy-plugin' })
+  assert.deepEqual(copied, [{ text: 'orca plugin update allanpk716.flow --approve 8f3c9a21' }])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders the unknown plugin upgrade result after the ten minute deadline', async () => {
+  const snapshot = upgradableSnapshot()
+  const plugin = snapshot.upgrades[0]
+  if (plugin === undefined) throw new Error('missing plugin target')
+  plugin.result = {
+    status: 'unknown',
+    from: null,
+    to: null,
+    reason: null,
+    rollback: null,
+    approval: null,
+    at: UPGRADE_CHECKED_AT + 1_000
+  }
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(
+    view.find({
+      text: '面板插件升级结果未知：10 分钟内版本没有变化，请在终端运行 orca plugin list 查看'
+    })
+  )
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('shows a refused upgrade reason as-is and offers no force button', async () => {
+  const snapshot = upgradableSnapshot()
+  const local = snapshot.upgrades[1]
+  if (local === undefined) throw new Error('missing local target')
+  local.result = {
+    status: 'refused',
+    from: 'v1.4.0',
+    to: 'v1.6.0',
+    reason: '本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请加 --force',
+    rollback: null,
+    approval: null,
+    at: UPGRADE_CHECKED_AT + 1_000
+  }
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(
+    view.find({
+      text: '本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请加 --force'
+    })
+  )
+  assert.equal(view.find({ role: 'button', text: /--force/ }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('renders an up-to-date result without an upgrade button', async () => {
+  const snapshot = upgradableSnapshot()
+  const local = snapshot.upgrades[1]
+  if (local === undefined) throw new Error('missing local target')
+  local.current = 'v1.6.0'
+  local.latest = 'v1.6.0'
+  local.newer = []
+  local.upgradable = false
+  local.result = {
+    status: 'up-to-date',
+    from: 'v1.4.0',
+    to: 'v1.6.0',
+    reason: null,
+    rollback: null,
+    approval: null,
+    at: UPGRADE_CHECKED_AT + 1_000
+  }
+  const view = await mount(panel, { host: snapshotHost(snapshot) })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  assert.ok(view.find({ text: 'orca-workflow（本机） 已是 v1.6.0，无需升级' }))
+  assert.ok(view.find({ type: 'Badge', text: '已是最新' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -500,7 +836,7 @@ test('shows the empty state when no project is active', async () => {
   const view = await mount(panel, { host: snapshotHost(emptySnapshot()) })
   assert.ok(view.find({ text: '没有进行中的 Flow' }))
   assert.equal(view.find({ text: '2 个项目 · 2 件待处理 · 3 个 Flow 运行中' }), null)
-  assert.ok(view.find({ text: knownFooterText }))
+  assert.ok(view.find({ role: 'button', text: /版本与升级/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -512,7 +848,7 @@ test('shows the GitHub cooldown banner and cached data generation time', async (
   assert.ok(view.find({ text: `GitHub 限流冷却中，${clockText(GITHUB_COOLDOWN_UNTIL)} 恢复` }))
   assert.ok(view.find({ text: `数据生成于 ${clockText(GITHUB_DATA_GENERATED_AT)}` }))
   assert.equal(view.find({ text: 'GitHub 额度偏低' }), null)
-  assert.ok(view.find({ text: knownFooterText }))
+  assert.ok(view.find({ role: 'button', text: /版本与升级/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -535,14 +871,18 @@ test('shows the GitHub throttle notice when there is no cooldown', async () => {
 test('parses legacy snapshots without GitHub metadata', () => {
   const legacy = normalSnapshot() as unknown as Record<string, unknown>
   delete legacy.github
-  delete legacy.versions
+  delete legacy.upgrades
+  delete legacy.upgradeCheck
+  delete legacy.upgradeJob
   const projects = legacy.projects as Record<string, unknown>[]
   for (const section of projects) delete section.dataGeneratedAt
 
   const parsed = parseSnapshot(legacy)
   if (parsed === null) throw new Error('legacy snapshot should parse')
   assert.deepEqual(parsed.github, { cooldownUntil: null, throttle: null })
-  assert.deepEqual(parsed.versions, { plugin: PLUGIN_VERSION, workflow: null })
+  assert.deepEqual(parsed.upgrades, [])
+  assert.deepEqual(parsed.upgradeCheck, { checking: false, checkedAt: null })
+  assert.deepEqual(parsed.upgradeJob, null)
   assert.equal(parsed.projects[0]?.dataGeneratedAt, null)
 })
 
@@ -550,7 +890,15 @@ test('shows the flowctl missing error with the path', async () => {
   const view = await mount(panel, { host: snapshotHost(flowctlMissingSnapshot()) })
   assert.ok(view.find({ text: '未找到 orca-workflow（flowctl.mjs）：~/.claude/skills/flow/flowctl.mjs' }))
   assert.equal(view.find({ text: '没有进行中的 Flow' }), null)
-  assert.ok(view.find({ text: unknownFooterText }))
+  await view.press({ role: 'button', text: /版本与升级/ })
+  const pluginHeader = view.find({ testId: 'upgrade-header-plugin' })
+  if (pluginHeader == null) throw new Error('missing plugin upgrade row')
+  assert.ok(pluginHeader.text.includes('面板插件（本机）'))
+  const pluginVersions = view.find({ testId: 'upgrade-versions-plugin' })
+  if (pluginVersions == null) throw new Error('missing plugin upgrade versions')
+  assert.ok(pluginVersions.text.includes(`当前：v${PLUGIN_VERSION}`))
+  assert.ok(pluginVersions.text.includes('最新：未知'))
+  assert.ok(view.find({ text: '尚未检查' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -559,7 +907,7 @@ test('shows the flowctl missing error with the path', async () => {
 test('shows the project list failure', async () => {
   const view = await mount(panel, { host: snapshotHost(projectListFailedSnapshot()) })
   assert.ok(view.find({ text: '读取项目列表失败：host unavailable' }))
-  assert.ok(view.find({ text: knownFooterText }))
+  assert.ok(view.find({ role: 'button', text: /版本与升级/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()

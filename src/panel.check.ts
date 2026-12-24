@@ -7,7 +7,10 @@ import {
   flowctlMissingSnapshot,
   githubCooldownSnapshot,
   normalSnapshot,
+  pluginApprovalResultSnapshot,
   repoFailedSnapshot,
+  upgradeResultSnapshot,
+  upgradableSnapshot,
   wslSnapshot
 } from './fixtures'
 
@@ -44,6 +47,33 @@ export default defineCheck({
     requests: {
       'flow.getState': () => wslSnapshot(),
       'flow.open': () => ({ opened: true })
+    }
+  },
+  upgrades: {
+    requests: {
+      'flow.getState': () => upgradableSnapshot(),
+      'flow.checkUpdates': () => upgradableSnapshot(),
+      'flow.copy': () => ({ copied: true })
+    }
+  },
+  'upgrades-current': {
+    requests: {
+      'flow.getState': () => normalSnapshot(),
+      'flow.checkUpdates': () => normalSnapshot()
+    }
+  },
+  'upgrade-results': {
+    requests: {
+      'flow.getState': () => upgradeResultSnapshot(),
+      'flow.upgrade': () => ({ accepted: true, reason: null }),
+      'flow.copy': () => ({ copied: true })
+    }
+  },
+  'plugin-approval-result': {
+    requests: {
+      'flow.getState': () => pluginApprovalResultSnapshot(),
+      'flow.upgrade': () => ({ accepted: true, reason: null }),
+      'flow.copy': () => ({ copied: true })
     }
   }
 })

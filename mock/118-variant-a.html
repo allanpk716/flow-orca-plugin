@@ -1,0 +1,1409 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>候选 A · 版本与升级 · 页脚原地展开</title>
+  <style>
+    :root {
+      --bg: #181818;
+      --card: #1f1f1f;
+      --muted-bg: #242424;
+      --border: #2e2e2e;
+      --text: #ececec;
+      --muted: #8b8b8b;
+      --accent: #ededed;
+      --success: #3fb950;
+      --warning: #e3a008;
+      --danger: #f0565b;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.45;
+      padding: 12px 12px 48px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .candidate-label {
+      color: var(--muted);
+      font-size: 11px;
+      margin: 0 0 8px;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .summary-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px;
+    }
+
+    .summary-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .summary-text {
+      margin: 0;
+      font-size: 12.5px;
+    }
+
+    .refresh-area {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .refresh-label {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .button {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.2;
+      min-height: 26px;
+      padding: 4px 8px;
+      white-space: nowrap;
+    }
+
+    .button:hover,
+    .button:focus-visible {
+      background: var(--muted-bg);
+    }
+
+    .chip.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+      font-weight: 600;
+    }
+
+    .chip.warning {
+      background: rgba(227, 160, 8, 0.15);
+      border-color: var(--warning);
+      color: var(--warning);
+    }
+
+    .chip.warning.selected {
+      background: rgba(227, 160, 8, 0.15);
+      border-color: var(--warning);
+      color: var(--warning);
+      font-weight: 600;
+    }
+
+    .sections {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-separator {
+      height: 1px;
+      background: var(--border);
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+    }
+
+    .section-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      min-width: 0;
+    }
+
+    .project-name {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .active-count {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .open-project {
+      margin-left: auto;
+    }
+
+    .flow-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-group {
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+
+    .flow-card {
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .flow-card:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .flow-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+    }
+
+    .flow-number {
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .flow-title {
+      flex: 1 1 180px;
+      font-size: 14px;
+      font-weight: 600;
+      min-width: 0;
+    }
+
+    .badge {
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 1px 6px;
+      white-space: nowrap;
+    }
+
+    .badge-accent {
+      background: rgba(237, 237, 237, 0.15);
+      color: var(--text);
+    }
+
+    .badge-warning {
+      background: rgba(227, 160, 8, 0.15);
+      color: var(--warning);
+    }
+
+    .badge-success {
+      background: rgba(63, 185, 80, 0.15);
+      color: var(--success);
+    }
+
+    .badge-danger {
+      background: rgba(240, 86, 91, 0.15);
+      color: var(--danger);
+    }
+
+    .stage-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .stage {
+      font-size: 12.5px;
+    }
+
+    .stage-done {
+      color: var(--success);
+    }
+
+    .stage-future {
+      color: var(--muted);
+    }
+
+    .stage-current {
+      background: var(--accent);
+      border-radius: 999px;
+      color: #000000;
+      font-weight: 600;
+      padding: 1px 6px;
+    }
+
+    .stage-arrow {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .flow-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      margin-top: 8px;
+    }
+
+    .flow-meta {
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    .ticket-progress {
+      color: var(--muted);
+      font-size: 12.5px;
+      font-family: var(--mono);
+    }
+
+    .group-separator {
+      height: 1px;
+      background: var(--border);
+      margin: 8px 0;
+    }
+
+    .action-box {
+      background: var(--muted-bg);
+      border-radius: 4px;
+      margin-top: 8px;
+      padding: 8px;
+    }
+
+    .orphan-group {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+
+    .action-title {
+      align-items: center;
+      color: var(--text);
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      font-weight: 500;
+      gap: 4px;
+      margin: 0;
+    }
+
+    .action-icon {
+      font-size: 11px;
+      line-height: 1.2;
+    }
+
+    .action-icon.danger {
+      color: var(--danger);
+    }
+
+    .action-icon.warning {
+      color: var(--warning);
+    }
+
+    .action-body {
+      color: var(--muted);
+      font-size: 11px;
+      margin: 4px 0 0;
+    }
+
+    .action-command-row {
+      align-items: flex-start;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      margin-top: 4px;
+    }
+
+    .action-command {
+      color: var(--muted);
+      display: block;
+      flex: 1 1 140px;
+      font-family: var(--mono);
+      font-size: 11px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    .action-button {
+      font-size: 11px;
+      min-height: 22px;
+      margin-left: auto;
+      padding: 2px 4px;
+    }
+
+    .action-button:hover,
+    .action-button:focus-visible {
+      background: var(--card);
+    }
+
+    .minor-box {
+      background: var(--muted-bg);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+    }
+
+    .minor-title {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .minor-row {
+      align-items: center;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 11px;
+      gap: 4px 8px;
+      justify-content: space-between;
+    }
+
+    .minor-text {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+
+    .minor-button {
+      color: var(--muted);
+      font-size: 11px;
+      min-height: 22px;
+      padding: 2px 4px;
+    }
+
+    .toast {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      bottom: 12px;
+      color: var(--text);
+      display: none;
+      font-size: 12.5px;
+      left: 12px;
+      overflow-wrap: anywhere;
+      padding: 8px;
+      position: fixed;
+      right: 12px;
+      white-space: normal;
+    }
+
+    .toast.show {
+      display: block;
+    }
+
+    .version-area {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .version-toggle {
+      align-items: flex-start;
+      appearance: none;
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      font-family: inherit;
+      font-size: 11px;
+      gap: 4px 6px;
+      line-height: 1.45;
+      padding: 0;
+      text-align: left;
+    }
+
+    .version-toggle:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .version-current {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .version-line {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    .badge-info {
+      background: rgba(56, 139, 253, 0.16);
+      color: #58a6ff;
+    }
+
+    .version-chevron {
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 16px;
+    }
+
+    .version-box {
+      background: var(--card);
+      border: 1px solid #3c3c3c;
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px;
+    }
+
+    .version-object {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .version-object-header {
+      align-items: flex-start;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      justify-content: space-between;
+    }
+
+    .version-object-name {
+      flex: 1 1 160px;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin: 0;
+      min-width: 0;
+    }
+
+    .version-upgrade {
+      font-size: 11px;
+      min-height: 22px;
+      padding: 2px 6px;
+    }
+
+    .version-upgrade:disabled {
+      color: var(--muted);
+      cursor: not-allowed;
+      opacity: 0.65;
+    }
+
+    .version-change {
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      margin: 0;
+    }
+
+    .version-arrow {
+      color: var(--muted);
+    }
+
+    .version-newer {
+      color: var(--muted);
+      font-size: 11px;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .version-confirm {
+      background: var(--muted-bg);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+    }
+
+    .version-confirm-title {
+      font-size: 12px;
+      font-weight: 500;
+      margin: 0;
+    }
+
+    .version-note {
+      color: var(--muted);
+      font-size: 11px;
+      margin: 0;
+    }
+
+    .version-confirm-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .button-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+      font-weight: 600;
+    }
+
+    .button-primary:hover,
+    .button-primary:focus-visible {
+      background: #f5f5f5;
+    }
+
+    .version-result {
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+    }
+
+    .version-result.success {
+      background: rgba(63, 185, 80, 0.12);
+      border: 1px solid rgba(63, 185, 80, 0.45);
+    }
+
+    .version-result.warning {
+      background: rgba(227, 160, 8, 0.12);
+      border: 1px solid rgba(227, 160, 8, 0.45);
+    }
+
+    .version-result-title {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 12px;
+      font-weight: 600;
+      gap: 4px;
+      margin: 0;
+    }
+
+    .version-result-icon {
+      font-size: 11px;
+      line-height: 1.2;
+    }
+
+    .version-result-icon.success {
+      color: var(--success);
+    }
+
+    .version-result-icon.warning {
+      color: var(--warning);
+    }
+
+    .version-result-body {
+      color: var(--text);
+      font-size: 11px;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .permission-list {
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      font-size: 11px;
+      gap: 2px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .permission-new {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .version-command-row {
+      align-items: flex-start;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+    }
+
+    .version-command {
+      color: var(--muted);
+      display: block;
+      flex: 1 1 160px;
+      font-family: var(--mono);
+      font-size: 11px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    .version-copy {
+      font-size: 11px;
+      min-height: 22px;
+      padding: 2px 5px;
+    }
+
+    .version-box-footer {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      justify-content: space-between;
+    }
+
+    .version-check {
+      font-size: 11.5px;
+      min-height: 24px;
+      padding: 3px 7px;
+    }
+
+    .version-last-check {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .version-separator {
+      background: var(--border);
+      height: 1px;
+    }
+
+    .spinner {
+      animation: spin 0.8s linear infinite;
+      border: 2px solid rgba(139, 139, 139, 0.35);
+      border-radius: 50%;
+      border-top-color: var(--muted);
+      display: inline-block;
+      height: 11px;
+      width: 11px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner {
+        animation: none;
+      }
+    }
+
+    .reset-demo {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 10px;
+      line-height: 1.4;
+      margin: 12px 0 0;
+      padding: 0;
+      text-align: left;
+    }
+
+    .reset-demo:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: 3px;
+    }
+  </style>
+</head>
+<body>
+  <p class="candidate-label">候选 A · 版本与升级 · 页脚原地展开</p>
+  <main class="panel">
+    <section class="summary-card" aria-label="Flow 进度汇总">
+      <div class="summary-row">
+        <p class="summary-text">3 个项目 · 4 件待处理 · 4 个 Flow 运行中</p>
+        <div class="refresh-area">
+          <span class="refresh-label">1秒前 刷新</span>
+          <button class="button" type="button" id="refresh-button">↻ 刷新</button>
+        </div>
+      </div>
+      <div class="filters" role="group" aria-label="筛选 Flow 进度">
+        <button class="button chip selected" type="button" data-filter="all">全部</button>
+        <button class="button chip warning" type="button" data-filter="actions">待处理 4</button>
+        <button class="button chip" type="button" data-filter="running">运行中 4</button>
+      </div>
+    </section>
+    <div class="sections" id="sections"></div>
+  </main>
+
+  <footer class="version-area" aria-label="版本与升级">
+    <button class="version-toggle" id="version-toggle" type="button" aria-expanded="false" aria-controls="version-details">
+      <span class="version-current">
+        <span class="version-line" id="version-footer-main">Flow 插件 v0.4.0 · orca-workflow v1.4.0 (e4d9170)</span>
+        <span class="version-line" id="version-footer-wsl">Ubuntu-24.04 · orca-workflow v1.3.0</span>
+      </span>
+      <span class="badge badge-info">有新版本</span>
+      <span class="version-chevron" id="version-chevron" aria-hidden="true">▸</span>
+    </button>
+
+    <section class="version-box" id="version-details" hidden aria-label="版本详情与升级">
+      <div id="version-objects"></div>
+      <div class="version-separator" role="separator"></div>
+      <div class="version-box-footer">
+        <button class="button version-check" id="check-update" type="button">检查更新</button>
+        <span class="version-last-check" id="last-check">上次检查：3 小时前</span>
+      </div>
+    </section>
+  </footer>
+
+  <button class="reset-demo" id="reset-demo" type="button">演示：重置</button>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const DATA = [
+      {
+        projectId: 'orca-workflow',
+        name: 'orca-workflow',
+        activeCount: 3,
+        flows: [
+          {
+            number: 142,
+            kind: 'feature',
+            title: 'Watch 面板在多仓库模式下按最近活动排序，并在 Coordinator 中断时给出可复制的恢复命令',
+            stages: [
+              { label: '✓ 设计', state: 'done' },
+              { label: '● 实现', state: 'current' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '在线', tone: 'success' },
+            meta: '实现 · 2 小时前',
+            ticketProgress: '■■□□□ 2/5',
+            action: {
+              tone: 'warning',
+              icon: 'ⓘ',
+              title: '待人工验收',
+              body: '票 #145 需要在真机上验收复制按钮',
+              link: 'https://github.com/allanpk716/orca-workflow/issues/145',
+              linkLabel: '打开链接 ↗'
+            }
+          },
+          {
+            number: 138,
+            kind: 'fix',
+            title: '修复 flowctl status 在 GitHub 限流冷却期间重复请求导致额度耗尽的问题',
+            stages: [
+              { label: '✓ 诊断', state: 'done' },
+              { label: '✓ 实现', state: 'done' },
+              { label: '● 审查', state: 'current' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '已中断', tone: 'danger' },
+            meta: '审查 · 35 分钟前',
+            ticketProgress: '■■■ 3/3',
+            action: {
+              tone: 'danger',
+              icon: '⚠',
+              title: 'Coordinator 已中断',
+              body: 'Coordinator 会话异常退出，恢复后从审查阶段继续',
+              command: '/flow resume 138'
+            }
+          }
+        ],
+        orphanActions: [
+          {
+            tone: 'warning',
+            icon: 'ⓘ',
+            title: '#131 PR 待合并',
+            body: 'PR #131 已通过审查，等你合并',
+            command: '/flow merge 131'
+          }
+        ],
+        minor: {
+          unclaimed: [
+            {
+              text: '#150 状态栏在没有 Flow 时显示上次刷新时间',
+              command: '/flow start 150'
+            },
+            {
+              text: '#151 Watch 输出支持按项目折叠，避免多仓库时刷屏',
+              command: '/flow start 151'
+            }
+          ],
+          unclaimedMore: '另有 2 个未接手',
+          waiting: ['#147 Watch 支持远程主机仓库 · 等 #142 合并']
+        }
+      },
+      {
+        projectId: 'flow-orca-plugin',
+        name: 'flow-orca-plugin',
+        activeCount: 1,
+        flows: [
+          {
+            number: 113,
+            kind: 'feature',
+            title: '面板显示改进：每个 Flow 的信息文字不能换行，需要把面板左右拉伸到最大才能看全文字；各 Flow 之间以及与待关注条目之间缺少明显分隔',
+            stages: [
+              { label: '● 设计', state: 'current' },
+              { label: '实现', state: 'future' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '讨论中', tone: 'accent' },
+            meta: '设计 · 47 秒前',
+            ticketProgress: null,
+            action: {
+              tone: 'danger',
+              icon: '⚠',
+              title: '讨论中',
+              body: '到 Design session 标签页参与',
+              command: '/flow switch term_814e5d02-7d5a-4197-869c-0056ef016398'
+            }
+          }
+        ],
+        orphanActions: [],
+        minor: null
+      },
+      {
+        projectId: 'ssh-manager-mcp',
+        name: 'ssh-manager-mcp',
+        activeCount: 1,
+        flows: [
+          {
+            number: 57,
+            kind: 'fix',
+            title: 'exec_background 在 broker 重连后丢失输出',
+            stages: [
+              { label: '● 诊断', state: 'current' },
+              { label: '实现', state: 'future' },
+              { label: '审查', state: 'future' },
+              { label: 'PR', state: 'future' }
+            ],
+            coordinator: { label: '在线', tone: 'success' },
+            meta: '诊断 · 12 分钟前',
+            ticketProgress: null,
+            action: null
+          }
+        ],
+        orphanActions: [],
+        minor: null
+      }
+    ];
+
+    let currentFilter = 'all';
+    let toastTimer = null;
+
+    const sectionsElement = document.getElementById('sections');
+    const toastElement = document.getElementById('toast');
+
+    const VERSION_OBJECTS = [
+      {
+        id: 'plugin',
+        name: '面板插件（本机）',
+        current: 'v0.4.0',
+        latest: 'v0.5.0',
+        newer: ['v0.5.0'],
+        kind: 'plugin'
+      },
+      {
+        id: 'workflow-local',
+        name: 'orca-workflow（本机）',
+        current: 'v1.4.0',
+        latest: 'v1.6.0',
+        newer: ['v1.6.0', 'v1.5.1', 'v1.5.0'],
+        kind: 'workflow'
+      },
+      {
+        id: 'workflow-wsl',
+        name: 'orca-workflow（WSL · Ubuntu-24.04）',
+        current: 'v1.3.0',
+        latest: 'v1.6.0',
+        newer: ['v1.6.0', 'v1.5.1', 'v1.5.0', 'v1.4.0'],
+        kind: 'workflow'
+      }
+    ];
+
+    let versionState = {
+      expanded: false,
+      checking: false,
+      lastCheck: '3 小时前',
+      confirmId: null,
+      upgradingId: null,
+      completed: {},
+      copied: false
+    };
+    let versionTimers = [];
+
+    const versionToggle = document.getElementById('version-toggle');
+    const versionDetails = document.getElementById('version-details');
+    const versionObjects = document.getElementById('version-objects');
+    const versionFooterMain = document.getElementById('version-footer-main');
+    const versionFooterWsl = document.getElementById('version-footer-wsl');
+    const checkUpdateButton = document.getElementById('check-update');
+    const lastCheckElement = document.getElementById('last-check');
+    const resetDemoButton = document.getElementById('reset-demo');
+    const versionChevron = document.getElementById('version-chevron');
+
+    function versionObjectById(id) {
+      return VERSION_OBJECTS.find((item) => item.id === id);
+    }
+
+    function confirmNote(item) {
+      return item.kind === 'plugin'
+        ? '升级后面板会自动重载'
+        : '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会被拒绝';
+    }
+
+    function upgradeButtonHtml(item) {
+      if (item.id === 'workflow-local' && versionState.completed[item.id]) return '';
+      const disabled = Boolean(versionState.upgradingId) || item.id === versionState.upgradingId;
+      return `<button class="button version-upgrade" type="button" data-upgrade="${item.id}" ${disabled ? 'disabled' : ''}>升级</button>`;
+    }
+
+    function newerListHtml(item) {
+      if (item.id === 'workflow-local' && versionState.completed[item.id]) {
+        return '<p class="version-newer">已是最新版本</p>';
+      }
+      return `<p class="version-newer">较新版本：${item.newer.join('、')}</p>`;
+    }
+
+    function resultHtml(item) {
+      const completed = versionState.completed[item.id];
+      if (!completed) return '';
+
+      if (item.id === 'workflow-local') {
+        return `
+          <div class="version-result success" role="status">
+            <p class="version-result-title">
+              <span class="version-result-icon success" aria-hidden="true">✓</span>
+              <span>升级成功</span>
+            </p>
+            <p class="version-result-body">orca-workflow 已从 v1.4.0 升到 v1.6.0；重开 agent 会话后生效</p>
+          </div>`;
+      }
+
+      if (item.id === 'workflow-wsl') {
+        return `
+          <div class="version-result warning" role="status">
+            <p class="version-result-title">
+              <span class="version-result-icon warning" aria-hidden="true">⚠</span>
+              <span>升级被拒绝</span>
+            </p>
+            <p class="version-result-body">本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请在终端运行 /flow upgrade workflow --force</p>
+          </div>`;
+      }
+
+      if (item.id === 'plugin') {
+        const permissions = [
+          'workspace:read',
+          'workspace:write',
+          'agent:read',
+          'notifications:show',
+          'storage:own',
+          'settings:own',
+          'network:fetch（新增）'
+        ];
+        return `
+          <div class="version-result warning" role="status">
+            <p class="version-result-title">
+              <span class="version-result-icon warning" aria-hidden="true">⚠</span>
+              <span>需要授权</span>
+            </p>
+            <p class="version-result-body">新版本申请了新的权限，需要你在终端确认</p>
+            <ul class="permission-list">
+              ${permissions.map((permission) => `<li>${permission === 'network:fetch（新增）' ? `<span class="permission-new">${permission}</span>` : permission}</li>`).join('')}
+            </ul>
+            <div class="version-command-row">
+              <code class="version-command">orca plugin update allanpk716.flow --approve 9f3c…e21a</code>
+              <button class="button version-copy" type="button" data-plugin-copy>${versionState.copied ? '已复制' : '复制'}</button>
+            </div>
+          </div>`;
+      }
+
+      return '';
+    }
+
+    function confirmHtml(item) {
+      if (versionState.upgradingId === item.id) {
+        return `
+          <div class="version-confirm" role="status">
+            <p class="version-confirm-title"><span class="spinner" aria-hidden="true"></span> 正在升级…</p>
+          </div>`;
+      }
+
+      if (versionState.confirmId !== item.id) return '';
+
+      return `
+        <div class="version-confirm">
+          <p class="version-confirm-title">将 ${item.name} 从 ${item.current} 升到 ${item.latest}</p>
+          <p class="version-note">${confirmNote(item)}</p>
+          <div class="version-confirm-actions">
+            <button class="button button-primary" type="button" data-confirm="${item.id}">确认升级</button>
+            <button class="button" type="button" data-cancel>取消</button>
+          </div>
+        </div>`;
+    }
+
+    function versionObjectHtml(item) {
+      const current = item.id === 'workflow-local' && versionState.completed[item.id]
+        ? item.latest
+        : item.current;
+      const latest = item.latest;
+
+      return `
+        <article class="version-object" data-version-object="${item.id}">
+          <header class="version-object-header">
+            <h3 class="version-object-name">${item.name}</h3>
+            ${upgradeButtonHtml(item)}
+          </header>
+          <p class="version-change">当前 ${current} <span class="version-arrow">→</span> 最新 ${latest}</p>
+          ${newerListHtml(item)}
+          ${confirmHtml(item)}
+          ${resultHtml(item)}
+        </article>`;
+    }
+
+    function renderVersion() {
+      versionToggle.setAttribute('aria-expanded', String(versionState.expanded));
+      versionDetails.hidden = !versionState.expanded;
+      versionChevron.textContent = versionState.expanded ? '▾' : '▸';
+
+      versionObjects.innerHTML = VERSION_OBJECTS.map(versionObjectHtml).join('<div class="version-separator" role="separator"></div>');
+
+      if (versionState.checking) {
+        checkUpdateButton.disabled = true;
+        checkUpdateButton.innerHTML = '<span class="spinner" aria-hidden="true"></span> 检查更新';
+      } else {
+        checkUpdateButton.disabled = false;
+        checkUpdateButton.textContent = '检查更新';
+      }
+
+      lastCheckElement.textContent = `上次检查：${versionState.lastCheck}`;
+
+      const localCompleted = Boolean(versionState.completed['workflow-local']);
+      versionFooterMain.textContent = localCompleted
+        ? 'Flow 插件 v0.4.0 · orca-workflow v1.6.0'
+        : 'Flow 插件 v0.4.0 · orca-workflow v1.4.0 (e4d9170)';
+      versionFooterWsl.textContent = 'Ubuntu-24.04 · orca-workflow v1.3.0';
+    }
+
+    function resetVersionState() {
+      versionTimers.forEach(clearTimeout);
+      versionTimers = [];
+      versionState = {
+        expanded: false,
+        checking: false,
+        lastCheck: '3 小时前',
+        confirmId: null,
+        upgradingId: null,
+        completed: {},
+        copied: false
+      };
+      renderVersion();
+    }
+
+    versionToggle.addEventListener('click', () => {
+      versionState.expanded = !versionState.expanded;
+      renderVersion();
+    });
+
+    checkUpdateButton.addEventListener('click', () => {
+      if (versionState.checking) return;
+      versionState.checking = true;
+      renderVersion();
+      versionTimers.push(setTimeout(() => {
+        versionState.checking = false;
+        versionState.lastCheck = '刚刚';
+        renderVersion();
+      }, 1500));
+    });
+
+    versionObjects.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+
+      const copyButton = target.closest('[data-plugin-copy]');
+      if (copyButton) {
+        versionState.copied = true;
+        renderVersion();
+        versionTimers.push(setTimeout(() => {
+          if (versionState.completed.plugin) {
+            versionState.copied = false;
+            renderVersion();
+          }
+        }, 1500));
+        return;
+      }
+
+      const cancelButton = target.closest('[data-cancel]');
+      if (cancelButton) {
+        versionState.confirmId = null;
+        renderVersion();
+        return;
+      }
+
+      const confirmButton = target.closest('[data-confirm]');
+      if (confirmButton) {
+        const id = confirmButton.dataset.confirm;
+        const item = versionObjectById(id);
+        if (!item || versionState.upgradingId) return;
+        versionState.confirmId = null;
+        versionState.upgradingId = id;
+        renderVersion();
+        versionTimers.push(setTimeout(() => {
+          versionState.upgradingId = null;
+          versionState.completed[id] = true;
+          renderVersion();
+        }, 2000));
+        return;
+      }
+
+      const upgradeButton = target.closest('[data-upgrade]');
+      if (upgradeButton && !upgradeButton.disabled) {
+        versionState.confirmId = upgradeButton.dataset.upgrade;
+        versionState.copied = false;
+        renderVersion();
+      }
+    });
+
+    resetDemoButton.addEventListener('click', resetVersionState);
+
+    renderVersion();
+
+    function showToast(message) {
+      toastElement.textContent = message;
+      toastElement.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastElement.classList.remove('show'), 1500);
+    }
+
+    function stageHtml(stages) {
+      const items = stages.map((stage) => {
+        const className = stage.state === 'current'
+          ? 'stage stage-current'
+          : `stage stage-${stage.state}`;
+        return `<span class="${className}">${stage.label}</span>`;
+      });
+      return items.join('<span class="stage-arrow" aria-hidden="true">→</span>');
+    }
+
+    function actionPrimary(action) {
+      if (action.command) return `<code class="action-command">${action.command}</code>`;
+      if (action.link) return `<code class="action-command">${action.link}</code>`;
+      return '';
+    }
+
+    function actionButtons(action) {
+      if (action.command) {
+        return `<button class="button action-button" type="button" data-copy="${action.command}">复制</button>`;
+      }
+      if (action.link) {
+        return `<button class="button action-button" type="button" data-open="${action.link}">${action.linkLabel}</button>`;
+      }
+      return '';
+    }
+
+    function actionHtml(action) {
+      if (!action) return '';
+      return `
+        <div class="action-box">
+          <p class="action-title">
+            <span class="action-icon ${action.tone}" aria-hidden="true">${action.icon}</span>
+            <span>${action.title}</span>
+          </p>
+          <p class="action-body">${action.body}</p>
+          <div class="action-command-row">
+            ${actionPrimary(action)}
+            ${actionButtons(action)}
+          </div>
+        </div>`;
+    }
+
+    function orphanActionHtml(action) {
+      return `<section class="orphan-group">${actionHtml(action)}</section>`;
+    }
+
+    function flowCardHtml(flow, showDetails) {
+      const details = showDetails ? `
+        <div class="stage-row" aria-label="阶段">${stageHtml(flow.stages)}</div>
+        <div class="flow-meta-row">
+          <span class="badge badge-${flow.coordinator.tone}">${flow.coordinator.label}</span>
+          <span class="flow-meta">${flow.meta}</span>
+          ${flow.ticketProgress ? `<span class="ticket-progress">${flow.ticketProgress}</span>` : ''}
+        </div>` : '';
+
+      return `
+        <div class="flow-card" role="button" tabindex="0" data-flow="${flow.number}" aria-label="跳转到 Flow #${flow.number} 的 workspace">
+          <div class="flow-title-row">
+            <span class="flow-number">#${flow.number}</span>
+            <span class="flow-title">${flow.title}</span>
+            <span class="badge badge-${flow.kind === 'fix' ? 'warning' : 'accent'}">${flow.kind}</span>
+          </div>
+          ${details}
+        </div>`;
+    }
+
+    function flowGroupHtml(flow) {
+      const hasAction = Boolean(flow.action);
+      const showAction = currentFilter !== 'running' && hasAction;
+      const showDetails = currentFilter !== 'actions';
+      return `
+        <article class="flow-group">
+          ${flowCardHtml(flow, showDetails)}
+          ${showAction ? actionHtml(flow.action) : ''}
+        </article>`;
+    }
+
+    function minorRowHtml(row) {
+      return `
+        <div class="minor-row">
+          <span class="minor-text">${row.text}</span>
+          <button class="button minor-button" type="button" data-copy="${row.command}">复制</button>
+        </div>`;
+    }
+
+    function minorHtml(minor) {
+      if (!minor || currentFilter !== 'all') return '';
+      const unclaimed = minor.unclaimed.map(minorRowHtml).join('');
+      const more = minor.unclaimedMore
+        ? `<p class="minor-title">${minor.unclaimedMore}</p>` : '';
+      const waiting = minor.waiting.map((text) => `
+        <div class="minor-row"><span class="minor-text">${text}</span></div>`).join('');
+      return `
+        <section class="minor-box" aria-label="未接手与等待中">
+          <p class="minor-title">未接手 · 等待中</p>
+          ${unclaimed}${more}${waiting}
+        </section>`;
+    }
+
+    function sectionHtml(section) {
+      const flowGroups = section.flows
+        .filter((flow) => currentFilter !== 'actions' || Boolean(flow.action))
+        .map(flowGroupHtml)
+        .join('');
+      const orphanActions = currentFilter === 'running'
+        ? ''
+        : section.orphanActions.map(orphanActionHtml).join('');
+
+      return `
+        <section class="section" data-project="${section.name}">
+          <header class="section-header">
+            <div class="section-title">
+              <h2 class="project-name">${section.name}</h2>
+              <span class="active-count">${section.activeCount} 活跃</span>
+            </div>
+            <button class="button open-project" type="button" data-project="${section.name}" aria-label="打开 ${section.name}">↗</button>
+          </header>
+          <div class="flow-groups">${flowGroups}${orphanActions}</div>
+          ${minorHtml(section.minor)}
+        </section>`;
+    }
+
+    function render() {
+      const visibleSections = DATA.filter((section) => {
+        if (currentFilter === 'actions') {
+          return section.flows.some((flow) => Boolean(flow.action)) || section.orphanActions.length > 0;
+        }
+        if (currentFilter === 'running') return section.flows.length > 0;
+        return true;
+      });
+      sectionsElement.innerHTML = visibleSections
+        .map(sectionHtml)
+        .join('<div class="section-separator" role="separator"></div>');
+    }
+
+    document.getElementById('refresh-button').addEventListener('click', (event) => {
+      event.stopPropagation();
+      showToast('已刷新');
+    });
+
+    document.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        currentFilter = chip.dataset.filter;
+        document.querySelectorAll('.chip').forEach((item) => {
+          item.classList.toggle('selected', item === chip);
+        });
+        render();
+      });
+    });
+
+    document.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof Element) {
+        const copyButton = target.closest('[data-copy]');
+        if (copyButton) {
+          event.stopPropagation();
+          showToast(`已复制：${copyButton.dataset.copy}`);
+          return;
+        }
+
+        const openButton = target.closest('[data-open]');
+        if (openButton) {
+          event.stopPropagation();
+          showToast(`打开浏览器：${openButton.dataset.open}`);
+          return;
+        }
+
+        const projectButton = target.closest('.open-project[data-project]');
+        if (projectButton) {
+          event.stopPropagation();
+          showToast(`打开 ${projectButton.dataset.project}`);
+          return;
+        }
+
+        const flowCard = target.closest('[data-flow]');
+        if (flowCard) {
+          showToast(`跳转到 Flow #${flowCard.dataset.flow} 的 workspace`);
+        }
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const target = event.target;
+      if (!(target instanceof Element) || !target.classList.contains('flow-card')) return;
+      event.preventDefault();
+      showToast(`跳转到 Flow #${target.dataset.flow} 的 workspace`);
+    });
+
+    render();
+  </script>
+</body>
+</html>

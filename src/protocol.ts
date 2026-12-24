@@ -29,6 +29,8 @@ export interface StatusModelOptions extends StatusIo {
   cleanup: boolean
   /** The project path; flowctl binds tracker git calls to it, overriding io cwd defaults. */
   cwd: string
+  /** Plugin-private state dir; the copied flowctl writes its version cache here, not shared state. */
+  stateDir?: string
 }
 
 /** One「需要你处理」action, as flowctl's statusModel returns it (field names unchanged). */
@@ -91,19 +93,101 @@ export interface GithubStatus {
   throttle: GithubThrottle | null
 }
 
-/** The versions the footer shows; `workflow` is null when it cannot be determined. */
-export interface SnapshotVersions {
-  /** This plugin's manifest version, without a `v` prefix. */
-  plugin: string
-  /** flowctl's `versionLabel()` output, or null when it is unknown. */
-  workflow: string | null
+/** One entry of flowctl `version --json`; field names follow flowctl's JSON. */
+export interface FlowctlVersionEntry {
+  current: string | null
+  latest: string | null
+  /** At most five newer release tags, as flowctl returns them. */
+  newer: string[]
+  upgradeCommand: string | null
+  note: string | null
+  checkedAt: number
+  error: string | null
+  /** workflow entries only. */
+  devCheckout?: boolean
+  /** plugin entries only. */
+  installed?: boolean
+  location?: 'local' | 'windows'
 }
 
-/** A WSL environment's flowctl version, shown in the footer next to the local one. */
-export interface WslWorkflowVersion {
-  hostId: string
-  hostLabel: string
-  workflow: string | null
+/** flowctl `version --json`'s answer shape. */
+export interface FlowctlVersionOverview {
+  workflow: FlowctlVersionEntry
+  plugin: FlowctlVersionEntry
+}
+
+/** One `version --json` run: success, a pre-v1.4.0 flowctl, or a failure. */
+export type VersionQueryResult =
+  | { status: 'ok'; overview: FlowctlVersionOverview }
+  | { status: 'unsupported' }
+  | { status: 'error'; message: string }
+
+/** One entry of flowctl `upgrade workflow|plugin --json`; field names follow flowctl's JSON. */
+export interface FlowctlUpgradeResult {
+  status: 'upgraded' | 'up-to-date' | 'refused' | 'failed' | 'approval_required'
+  from: string | null
+  to: string | null
+  reason: string | null
+  rollback: string | null
+  approval: { access: string[] | null; command: string | null } | null
+}
+
+/** One `upgrade workflow|plugin --json` run: flowctl's result, or a launch/parse failure. */
+export type UpgradeRunResult =
+  | { status: 'ok'; result: FlowctlUpgradeResult }
+  | { status: 'error'; message: string }
+
+export type UpgradeTargetId = 'plugin' | 'workflow:local' | `workflow:${string}`
+
+/** The result view of a finished upgrade, as the panel renders it. */
+export interface UpgradeResultView {
+  status: 'upgraded' | 'up-to-date' | 'refused' | 'failed' | 'approval_required' | 'unknown'
+  from: string | null
+  to: string | null
+  reason: string | null
+  rollback: string | null
+  approval: { access: string[] | null; command: string | null } | null
+  at: number
+}
+
+/** One row of the「版本与升级」section: the plugin or one host's orca-workflow. */
+export interface UpgradeTarget {
+  id: UpgradeTargetId
+  kind: 'plugin' | 'workflow'
+  /** null = this machine. */
+  hostId: string | null
+  label: string
+  current: string | null
+  latest: string | null
+  newer: string[]
+  upgradable: boolean
+  note: string | null
+  error: string | null
+  /** Only the plugin row on Windows without a local flowctl. */
+  manualCommand: string | null
+  result: UpgradeResultView | null
+}
+
+/** The section-level state of version queries. */
+export interface UpgradeCheckState {
+  checking: boolean
+  checkedAt: number | null
+}
+
+/** The upgrade currently running; at most one at a time. */
+export interface UpgradeJob {
+  targetId: UpgradeTargetId
+  startedAt: number
+}
+
+/**
+ * The plugin-upgrade record in plugin storage: written before the upgrade command runs,
+ * reconciled by whichever worker is alive after Orca reloads the plugin.
+ */
+export interface PendingPluginUpgrade {
+  from: string
+  to: string | null
+  startedAt: number
 }
 
 /** An environment-level failure that does not block projects on other hosts. */
@@ -152,10 +236,12 @@ export interface FlowPanelSnapshot {
   totals: { projects: number; actions: number; running: number }
   /** GitHub rate-limit state summarized across projects. */
   github: GithubStatus
-  /** The versions the footer at the panel's bottom shows. */
-  versions: SnapshotVersions
-  /** WSL environment versions; empty on non-Windows and older snapshots. */
-  wslWorkflows: WslWorkflowVersion[]
+  /** The「版本与升级」section's rows: plugin, local workflow, then WSL by host label. */
+  upgrades: UpgradeTarget[]
+  /** Version query state; older snapshots without it parse as「尚未检查」. */
+  upgradeCheck: UpgradeCheckState
+  /** The running upgrade, if any; older snapshots without it parse as no job. */
+  upgradeJob: UpgradeJob | null
   /** Environment-level failures, rendered as section-level notices. */
   hostErrors: HostError[]
   /** Active repositories only, sorted by project name. */
@@ -188,6 +274,13 @@ declare module 'orca' {
     'flow.getState': { output: FlowPanelSnapshot }
     /** Triggers a full refresh and answers the current snapshot with `refreshing: true`. */
     'flow.refresh': { output: FlowPanelSnapshot }
+    /** Re-queries every host's versions with `--refresh`; completion arrives via `flow.changed`. */
+    'flow.checkUpdates': { output: FlowPanelSnapshot }
+    /** Starts a workflow upgrade; progress and the result arrive via `flow.changed`. */
+    'flow.upgrade': {
+      input: { targetId: UpgradeTargetId }
+      output: { accepted: boolean; reason: string | null }
+    }
     /** Opens the project's main workspace, or the Flow's `flow-<id>` worktree when given. */
     'flow.open': { input: { projectId: string; flowId?: number }; output: { opened: boolean } }
     'flow.copy': { input: { text: string }; output: { copied: boolean } }

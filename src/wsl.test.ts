@@ -5,7 +5,9 @@ import {
   parseWslEnvironments,
   conciseError,
   parseWslStatusOutput,
-  wslStatusScript
+  wslStatusScript,
+  wslUpgradeScript,
+  wslVersionScript
 } from './wsl'
 
 test('parses WSL environments and skips names that do not match their id', () => {
@@ -48,6 +50,19 @@ test('builds a safely quoted WSL flowctl script and expands tilde paths', () => 
   assert.match(script, /flowctl="\$HOME"\/''\\''quoted path'\\''\/flow'\\''ctl\.mjs'/)
   assert.match(wslStatusScript('/opt/flow/flowctl.mjs'), /flowctl='\/opt\/flow\/flowctl\.mjs'/)
   assert.match(script, /exec node "\$flowctl" status --json/)
+})
+
+test('builds the WSL version script with and without refresh', () => {
+  assert.match(wslVersionScript('~/.claude/skills/flow/flowctl.mjs', false), /exec node "\$flowctl" version --json$/)
+  assert.match(wslVersionScript('~/.claude/skills/flow/flowctl.mjs', true), /exec node "\$flowctl" version --json --refresh$/)
+  assert.equal(wslVersionScript('~/.claude/skills/flow/flowctl.mjs', false).includes('--refresh'), false)
+})
+
+test('builds the WSL upgrade script without a force flag', () => {
+  const script = wslUpgradeScript('~/.claude/skills/flow/flowctl.mjs')
+  assert.match(script, /exec node "\$flowctl" upgrade workflow --json$/)
+  assert.equal(script.includes('--force'), false)
+  assert.equal(script.includes('--refresh'), false)
 })
 
 test('parses status JSON and separates the flowctl version', () => {

@@ -1,7 +1,15 @@
 import { homedir } from 'node:os'
-import { callOrca, runProcess } from './flowctl'
+import {
+  callOrca,
+  isTimeoutError,
+  jsonObjectText,
+  parseVersionOverview,
+  runProcess,
+  upgradeRunResult,
+  UPGRADE_TIMEOUT_MS
+} from './flowctl'
 import type { ProjectRecord, WorkspaceRecord } from './aggregate'
-import type { StatusModel } from './protocol'
+import type { StatusModel, UpgradeRunResult, VersionQueryResult } from './protocol'
 
 /** A WSL environment selected from `orca host list`. */
 export interface WslEnvironment {
@@ -39,6 +47,17 @@ export interface WslStatusResult {
 export interface WslStatusRequest {
   distro: string
   projectPath: string
+  flowctlPath: string
+}
+
+export interface WslVersionRequest {
+  distro: string
+  flowctlPath: string
+  refresh: boolean
+}
+
+export interface WslUpgradeRequest {
+  distro: string
   flowctlPath: string
 }
 
@@ -182,7 +201,7 @@ function flowctlPathExpression(value: string): string {
 }
 
 /** Builds the non-interactive bash script that runs WSL's flowctl with a useful PATH. */
-export function wslStatusScript(flowctlPath: string): string {
+function wslScriptLines(flowctlPath: string, command: string): string[] {
   return [
     '[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1',
     'export PATH="$HOME/.orca/cli/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"',
@@ -191,8 +210,23 @@ export function wslStatusScript(flowctlPath: string): string {
     '  printf \'%s\\n\' "flowctl.mjs not found: $flowctl" >&2',
     '  exit 127',
     'fi',
-    'exec node "$flowctl" status --json'
-  ].join('\n')
+    `exec node "$flowctl" ${command}`
+  ]
+}
+
+/** Builds the non-interactive bash script that runs WSL's flowctl status query. */
+export function wslStatusScript(flowctlPath: string): string {
+  return wslScriptLines(flowctlPath, 'status --json').join('\n')
+}
+
+/** Builds the non-interactive bash script that runs WSL's flowctl version query. */
+export function wslVersionScript(flowctlPath: string, refresh: boolean): string {
+  return wslScriptLines(flowctlPath, `version --json${refresh ? ' --refresh' : ''}`).join('\n')
+}
+
+/** Builds the non-interactive bash script that runs WSL's flowctl workflow upgrade. */
+export function wslUpgradeScript(flowctlPath: string): string {
+  return wslScriptLines(flowctlPath, 'upgrade workflow --json').join('\n')
 }
 
 /**
@@ -200,12 +234,6 @@ export function wslStatusScript(flowctlPath: string): string {
  * install directory: `orca` would resolve to the desktop `Orca.exe`, not the CLI.
  */
 const SPAWN_CWD = homedir()
-
-/** Text a login profile prints before flowctl's indented JSON object is skipped. */
-function jsonObjectText(stdout: string): string {
-  const start = stdout.startsWith('{') ? 0 : stdout.indexOf('\n{') + 1
-  return start > 0 || stdout.startsWith('{') ? stdout.slice(start) : stdout
-}
 
 /** Parses flowctl's JSON object: a `statusModel` result plus top-level `flowctlVersion`. */
 export function parseWslStatusOutput(stdout: string): WslStatusResult {
@@ -284,4 +312,58 @@ export async function runWslStatusModel(request: WslStatusRequest): Promise<WslS
     throw new Error(`WSL 里未找到 orca-workflow（路径 ${request.flowctlPath}）`)
   }
   throw new Error(conciseError(processDetail(run)) || `WSL 命令失败（退出码 ${String(run.code)}）`)
+}
+
+/** Runs `flowctl version --json` inside the WSL distribution, one query per host. */
+export async function runWslVersion(request: WslVersionRequest): Promise<VersionQueryResult> {
+  const run = await runProcess(
+    'wsl.exe',
+    ['-d', request.distro, '--exec', 'bash', '-lc', wslVersionScript(request.flowctlPath, request.refresh)],
+    { cwd: SPAWN_CWD, timeoutMs: 120_000 }
+  )
+  if (run.error !== null) {
+    return { status: 'error', message: `无法启动 wsl.exe：${run.error.message}` }
+  }
+  if (run.code === 0) {
+    const overview = parseVersionOverview(run.stdout)
+    if (overview === null) {
+      return { status: 'error', message: 'version --json 输出不是 JSON 对象' }
+    }
+    return { status: 'ok', overview }
+  }
+  if (run.code === 127 && run.stderr.includes('flowctl.mjs not found:')) {
+    return {
+      status: 'error',
+      message: `WSL 里未找到 orca-workflow（路径 ${request.flowctlPath}）`
+    }
+  }
+  if (run.stderr.includes('not implemented: version')) {
+    return { status: 'unsupported' }
+  }
+  return {
+    status: 'error',
+    message: conciseError(processDetail(run)) || `WSL 命令失败（退出码 ${String(run.code)}）`
+  }
+}
+
+/** Runs `flowctl upgrade workflow --json` inside the WSL distribution. */
+export async function runWslUpgrade(request: WslUpgradeRequest): Promise<UpgradeRunResult> {
+  const run = await runProcess(
+    'wsl.exe',
+    ['-d', request.distro, '--exec', 'bash', '-lc', wslUpgradeScript(request.flowctlPath)],
+    { cwd: SPAWN_CWD, timeoutMs: UPGRADE_TIMEOUT_MS }
+  )
+  if (run.error !== null && !isTimeoutError(run.error)) {
+    return { status: 'error', message: `无法启动 wsl.exe：${run.error.message}` }
+  }
+  if (run.code === 127 && run.stderr.includes('flowctl.mjs not found:')) {
+    return {
+      status: 'error',
+      message: `WSL 里未找到 orca-workflow（路径 ${request.flowctlPath}）`
+    }
+  }
+  return upgradeRunResult(
+    run,
+    conciseError(processDetail(run)) || `WSL 升级命令失败（退出码 ${String(run.code)}）`
+  )
 }

@@ -28,9 +28,25 @@ declare module 'node:child_process' {
 
 declare module 'node:fs/promises' {
   export function readFile(path: string | URL, encoding: 'utf8'): Promise<string>
-  export function stat(path: string): Promise<{ isFile(): boolean; mtimeMs: number }>
+  export function stat(path: string): Promise<{
+    isFile(): boolean
+    isDirectory(): boolean
+    mtimeMs: number
+    size: number
+  }>
+  export function readdir(path: string): Promise<string[]>
   export function realpath(path: string): Promise<string>
   export function mkdtemp(prefix: string): Promise<string>
+  export function mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>
+  export function rm(
+    path: string,
+    options?: { recursive?: boolean; force?: boolean }
+  ): Promise<void>
+  export function cp(
+    source: string,
+    destination: string,
+    options?: { recursive?: boolean; dereference?: boolean }
+  ): Promise<void>
   export function writeFile(
     path: string,
     data: string,
@@ -46,10 +62,18 @@ declare module 'node:os' {
 
 declare module 'node:path' {
   export function join(...parts: string[]): string
+  export function dirname(path: string): string
+  export function basename(path: string): string
 }
 
 declare module 'node:url' {
   export function pathToFileURL(path: string): { href: string }
+}
+
+declare module 'node:crypto' {
+  export function createHash(algorithm: string): {
+    update(data: string): { digest(encoding: 'hex'): string }
+  }
 }
 
 declare const process: {

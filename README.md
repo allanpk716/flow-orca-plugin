@@ -11,6 +11,18 @@ train3060、NUC10 真机验收通过（见 `docs/INSTALL.md` 附录）。v0.3.0�
 分节分隔线，#113）、遵守 GitHub 限流冷却与自适应节流、statusModel 调用传入仓库路径作为
 cwd。
 
+面板底部的版本信息以「版本与升级」分节展示（#118 规格、#119 实现）：默认收起，节头显示
+「N 个可升级」徽章和「检查更新」；展开后逐行列出本机插件、本机 orca-workflow 和每个有项目的
+WSL environment 的当前版本、最新版本与较新版本。worker 启动时对每个 host 各运行一次
+`flowctl version --json`，之后每 6 小时一次，「检查更新」带 `--refresh`；本机查询用 node
+子进程运行 flowctl.mjs，Windows 本机没有 flowctl 时插件行改显示可复制的
+`orca plugin update allanpk716.flow`。开发检出、版本早于 v1.4.0 和查询失败都会在对应行给出
+说明。可升级的行点「升级」先出现确认区，确认后 worker 运行 `flowctl upgrade
+workflow|plugin --json`（升级期间暂停对应 host 的刷新，结束后重读版本并完整刷新）；插件自升级
+先把 `pendingPluginUpgrade` 记录写进插件 storage，重载后的新 worker 据此显示一次「面板插件已从
+a 升到 b」，10 分钟内版本没变则提示结果未知。新版本申请权限时面板只展示权限列表和可复制的
+`--approve` 命令，绝不代用户批准。
+
 ## 安装
 
 **给 agent 的逐步安装指南（含 Windows）见 [`docs/INSTALL.md`](docs/INSTALL.md)。** 平台支持：
@@ -71,7 +83,7 @@ orca plugin check . --json
 
 ## 截图
 
-六个 deterministic 场景：
+八个 deterministic 场景：
 
 ```sh
 orca plugin shot . --scenario normal --panel flow --width 420
@@ -80,6 +92,8 @@ orca plugin shot . --scenario flowctl-missing --panel flow --width 420
 orca plugin shot . --scenario repo-failed --panel flow --width 420
 orca plugin shot . --scenario github-cooldown --panel flow --width 420
 orca plugin shot . --scenario wsl --panel flow --width 420
+orca plugin shot . --scenario upgrades --panel flow --width 420
+orca plugin shot . --scenario upgrades-current --panel flow --width 420
 ```
 
 安装后的真机面板和状态栏：

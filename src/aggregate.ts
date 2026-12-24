@@ -4,11 +4,12 @@ import type {
   GithubThrottle,
   PanelErrorKind,
   ProjectSection,
-  SnapshotVersions,
   StatusModel,
-  WslWorkflowVersion
+  UpgradeCheckState,
+  UpgradeTarget,
+  UpgradeTargetId,
+  UpgradeResultView
 } from './protocol'
-import { PLUGIN_VERSION } from './version'
 
 export interface ProjectRecord {
   projectId: string
@@ -47,8 +48,9 @@ export interface AggregateOptions {
   refreshedAt: number
   error: { kind: PanelErrorKind; message: string } | null
   flowctlPath: string | null
-  versions: SnapshotVersions
-  wslWorkflows: WslWorkflowVersion[]
+  upgrades: UpgradeTarget[]
+  upgradeCheck: UpgradeCheckState
+  upgradeJob: FlowPanelSnapshot['upgradeJob']
   hostErrors: FlowPanelSnapshot['hostErrors']
   projects: ProjectRefreshInput[]
   workspaces: WorkspaceRecord[]
@@ -201,8 +203,9 @@ export function aggregateSnapshot(options: AggregateOptions): FlowPanelSnapshot 
     error: options.error,
     flowctlPath: options.flowctlPath,
     totals,
-    versions: options.versions,
-    wslWorkflows: options.wslWorkflows,
+    upgrades: options.upgrades,
+    upgradeCheck: options.upgradeCheck,
+    upgradeJob: options.upgradeJob,
     hostErrors: options.hostErrors,
     github: summarizeGithub(options.projects, options.refreshedAt),
     projects: sections
@@ -240,39 +243,6 @@ function parseGithubStatus(value: unknown): GithubStatus {
   return { cooldownUntil, throttle: parseGithubThrottle(value.throttle) }
 }
 
-function parseVersions(value: unknown): SnapshotVersions | null {
-  if (value === null || value === undefined) {
-    // Snapshots stored by older plugin versions predate the footer contract.
-    return { plugin: PLUGIN_VERSION, workflow: null }
-  }
-  if (!isRecord(value)) return null
-  if (typeof value.plugin !== 'string' || value.plugin === '') return null
-  if (
-    value.workflow !== null &&
-    value.workflow !== undefined &&
-    typeof value.workflow !== 'string'
-  ) {
-    return null
-  }
-  // A replayed snapshot may have been stored by an older plugin build, but the
-  // plugin version is fixed at worker start, so the current one is authoritative.
-  return { plugin: PLUGIN_VERSION, workflow: value.workflow ?? null }
-}
-
-function parseWslWorkflows(value: unknown): WslWorkflowVersion[] | null {
-  if (value === null || value === undefined) return []
-  if (!Array.isArray(value)) return null
-  const parsed: WslWorkflowVersion[] = []
-  for (const entry of value) {
-    if (!isRecord(entry)) return null
-    if (typeof entry.hostId !== 'string') return null
-    if (typeof entry.hostLabel !== 'string') return null
-    if (entry.workflow !== null && typeof entry.workflow !== 'string') return null
-    parsed.push({ hostId: entry.hostId, hostLabel: entry.hostLabel, workflow: entry.workflow ?? null })
-  }
-  return parsed
-}
-
 function parseHostErrors(value: unknown): FlowPanelSnapshot['hostErrors'] | null {
   if (value === null || value === undefined) return []
   if (!Array.isArray(value)) return null
@@ -291,10 +261,117 @@ function parseHostErrors(value: unknown): FlowPanelSnapshot['hostErrors'] | null
   return parsed
 }
 
+function optionalText(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+function parseUpgradeResult(value: unknown): UpgradeResultView | null {
+  if (value === null || value === undefined) return null
+  if (!isRecord(value)) return null
+  const statuses = [
+    'upgraded',
+    'up-to-date',
+    'refused',
+    'failed',
+    'approval_required',
+    'unknown'
+  ] as const
+  if (!statuses.includes(value.status as (typeof statuses)[number])) return null
+  if (typeof value.at !== 'number') return null
+  let approval: UpgradeResultView['approval'] = null
+  if (value.approval !== null && value.approval !== undefined) {
+    if (!isRecord(value.approval)) return null
+    let access: string[] | null
+    if (value.approval.access === null || value.approval.access === undefined) {
+      access = null
+    } else if (
+      Array.isArray(value.approval.access) &&
+      value.approval.access.every((item) => typeof item === 'string')
+    ) {
+      access = value.approval.access as string[]
+    } else {
+      return null
+    }
+    const command = optionalText(value.approval.command)
+    approval = { access, command }
+  }
+  return {
+    status: value.status as UpgradeResultView['status'],
+    from: optionalText(value.from),
+    to: optionalText(value.to),
+    reason: optionalText(value.reason),
+    rollback: optionalText(value.rollback),
+    approval,
+    at: value.at
+  }
+}
+
+function parseUpgradeTarget(value: unknown): UpgradeTarget | null {
+  if (!isRecord(value)) return null
+  if (typeof value.id !== 'string') return null
+  if (value.kind !== 'plugin' && value.kind !== 'workflow') return null
+  if (value.hostId !== null && typeof value.hostId !== 'string') return null
+  if (typeof value.label !== 'string' || value.label === '') return null
+  if (typeof value.upgradable !== 'boolean') return null
+  if (!Array.isArray(value.newer) || value.newer.some((tag) => typeof tag !== 'string')) return null
+  return {
+    id: value.id as UpgradeTargetId,
+    kind: value.kind,
+    hostId: value.hostId ?? null,
+    label: value.label,
+    current: optionalText(value.current),
+    latest: optionalText(value.latest),
+    newer: value.newer,
+    upgradable: value.upgradable,
+    note: optionalText(value.note),
+    error: optionalText(value.error),
+    manualCommand: optionalText(value.manualCommand),
+    // A malformed stored result is treated like no result: the row itself stays usable.
+    result: parseUpgradeResult(value.result)
+  }
+}
+
+function parseUpgrades(value: unknown): UpgradeTarget[] | null {
+  if (value === null || value === undefined) return []
+  if (!Array.isArray(value)) return null
+  const parsed: UpgradeTarget[] = []
+  for (const entry of value) {
+    const target = parseUpgradeTarget(entry)
+    if (target === null) return null
+    parsed.push(target)
+  }
+  return parsed
+}
+
+function parseUpgradeCheck(value: unknown): UpgradeCheckState | null {
+  if (value === null || value === undefined) {
+    // Snapshots stored by older plugin versions predate the upgrade contract.
+    return { checking: false, checkedAt: null }
+  }
+  if (!isRecord(value)) return null
+  if (typeof value.checking !== 'boolean') return null
+  if (value.checkedAt !== null && typeof value.checkedAt !== 'number') return null
+  return { checking: value.checking, checkedAt: value.checkedAt ?? null }
+}
+
+function parseUpgradeJob(value: unknown): FlowPanelSnapshot['upgradeJob'] {
+  if (value === null || value === undefined) return null
+  if (!isRecord(value)) return null
+  if (typeof value.targetId !== 'string') return null
+  if (typeof value.startedAt !== 'number') return null
+  return { targetId: value.targetId as UpgradeTargetId, startedAt: value.startedAt }
+}
+
 /** Reads back a stored snapshot, or null when it does not have the contract's shape. */
 export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
   if (!isRecord(value)) return null
   const { refreshedAt, refreshing, error, flowctlPath, totals, projects } = value
+  // Older builds also stored `versions` / `wslWorkflows`; the upgrade section replaced them.
+  const {
+    versions: legacyVersions,
+    wslWorkflows: legacyWslWorkflows,
+    ...kept
+  } = value
   if (typeof refreshedAt !== 'number' && refreshedAt !== null) return null
   if (typeof refreshing !== 'boolean') return null
   if (flowctlPath !== null && typeof flowctlPath !== 'string') return null
@@ -308,10 +385,12 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
     if (typeof totals[key] !== 'number') return null
   }
   if (!Array.isArray(projects)) return null
-  const versions = parseVersions(value.versions)
-  if (versions === null) return null
-  const wslWorkflows = parseWslWorkflows(value.wslWorkflows)
-  if (wslWorkflows === null) return null
+  const upgrades = parseUpgrades(value.upgrades)
+  if (upgrades === null) return null
+  const upgradeCheck = parseUpgradeCheck(value.upgradeCheck)
+  if (upgradeCheck === null) return null
+  // A malformed job is treated like no job; the snapshot itself stays usable.
+  const upgradeJob = parseUpgradeJob(value.upgradeJob)
   const hostErrors = parseHostErrors(value.hostErrors)
   if (hostErrors === null) return null
   for (const section of projects) {
@@ -347,10 +426,11 @@ export function parseSnapshot(value: unknown): FlowPanelSnapshot | null {
     }
   }
   return {
-    ...(value as unknown as FlowPanelSnapshot),
+    ...(kept as unknown as FlowPanelSnapshot),
     refreshing: false,
-    versions,
-    wslWorkflows,
+    upgrades,
+    upgradeCheck,
+    upgradeJob,
     hostErrors,
     github: parseGithubStatus(value.github),
     projects: projects.map((section) => ({

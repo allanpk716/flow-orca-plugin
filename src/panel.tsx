@@ -29,6 +29,9 @@ import type {
   ProjectSection,
   RunningFlow,
   StatusAction,
+  UpgradeResultView,
+  UpgradeTarget,
+  UpgradeTargetId,
   UnclaimedItem,
   WaitingItem
 } from './protocol'
@@ -37,6 +40,11 @@ type SnapshotFilter = 'all' | 'actions' | 'running'
 
 const snapshot = atom<FlowPanelSnapshot | null>(null)
 const filter = atom<SnapshotFilter>('all')
+const upgradeSectionOpen = atom(false)
+/** Which upgrade row currently shows its inline confirm area. */
+const upgradeConfirmTarget = atom<UpgradeTargetId | null>(null)
+/** The worker's latest rejection of a confirmed upgrade, shown in that row. */
+const upgradeRejection = atom<{ targetId: UpgradeTargetId; reason: string } | null>(null)
 
 interface StageInfo {
   key: string
@@ -131,6 +139,25 @@ async function openFlow(section: ProjectSection, flow: RunningFlow): Promise<voi
 async function refresh(): Promise<void> {
   const next = await plugin.request('flow.refresh')
   set(snapshot, next)
+}
+
+async function checkUpdates(): Promise<void> {
+  const next = await plugin.request('flow.checkUpdates')
+  set(snapshot, next)
+}
+
+async function requestUpgrade(target: UpgradeTarget): Promise<void> {
+  set(upgradeRejection, null)
+  const response = await plugin.request('flow.upgrade', { targetId: target.id })
+  if (response.accepted) {
+    set(upgradeConfirmTarget, null)
+    return
+  }
+  // A refusal means no job started; keep the confirm area and show why nothing is running.
+  set(upgradeRejection, {
+    targetId: target.id,
+    reason: response.reason ?? '升级请求被拒绝'
+  })
 }
 
 export function setup(ctx: PanelContext): void {
@@ -755,30 +782,290 @@ function FlowctlMissingPanel({ current }: { current: FlowPanelSnapshot }) {
         </Button>
       </Row>
       <HostErrorNotices current={current} />
-      <VersionFooter current={current} />
+      <UpgradeSection current={current} />
     </Stack>
   )
 }
 
-function VersionFooter({ current }: { current: FlowPanelSnapshot }) {
-  const workflow = current.versions.workflow
-  if (current.wslWorkflows.length === 0) {
+function versionText(value: string | null): string {
+  return value ?? '未知'
+}
+
+function newerVersionsText(target: UpgradeTarget): string {
+  return target.newer.length > 0 ? target.newer.join('、') : '无'
+}
+
+function isUpToDate(target: UpgradeTarget): boolean {
+  return (
+    !target.upgradable &&
+    target.note === null &&
+    target.error === null &&
+    target.current !== null &&
+    target.latest !== null
+  )
+}
+
+function upgradeConfirmNote(kind: UpgradeTarget['kind']): string {
+  return kind === 'plugin'
+    ? '升级后面板会自动重载'
+    : '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会被拒绝'
+}
+
+function UpgradeResultBlock({ target }: { target: UpgradeTarget }) {
+  const result = target.result
+  if (result === null) return null
+  if (result.status === 'upgraded') {
+    const text =
+      target.kind === 'workflow'
+        ? `orca-workflow 已从 ${versionText(result.from)} 升到 ${versionText(result.to)}；重开 agent 会话后生效`
+        : `面板插件已从 ${versionText(result.from)} 升到 ${versionText(result.to)}`
     return (
-      <Text muted size="xs">
-        {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
-      </Text>
+      <Callout key={`upgrade-result-${target.id}`} tone="success" icon="check">
+        {text}
+      </Callout>
+    )
+  }
+  if (result.status === 'up-to-date') {
+    return (
+      <Callout key={`upgrade-result-${target.id}`} tone="neutral">
+        {`${target.label} 已是 ${versionText(result.to)}，无需升级`}
+      </Callout>
+    )
+  }
+  if (result.status === 'refused') {
+    return (
+      <Callout key={`upgrade-result-${target.id}`} tone="warning" icon="warning">
+        {result.reason ?? ''}
+      </Callout>
+    )
+  }
+  if (result.status === 'failed') {
+    return (
+      <Callout key={`upgrade-result-${target.id}`} tone="danger" icon="error">
+        <Stack gap="xs">
+          <Text>{`升级失败：${result.reason ?? ''}`}</Text>
+          {result.rollback !== null ? (
+            <Row key={`upgrade-rollback-${target.id}`} gap="xs" align="center" wrap>
+              <Text muted size="xs">{`退回：${result.rollback}`}</Text>
+              <Button
+                key={`upgrade-rollback-copy-${target.id}`}
+                size="xs"
+                variant="ghost"
+                onPress={() => void copyCommand(result.rollback ?? '')}
+              >
+                复制
+              </Button>
+            </Row>
+          ) : null}
+        </Stack>
+      </Callout>
+    )
+  }
+  if (result.status === 'approval_required') {
+    return (
+      <Callout key={`upgrade-result-${target.id}`} tone="warning" icon="warning">
+        <Stack gap="xs">
+          <Text>新版本申请了新的权限，需要你在终端确认</Text>
+          {result.approval?.access != null ? (
+            <Text muted size="xs">
+              {result.approval.access.join('、')}
+            </Text>
+          ) : null}
+          {result.approval?.command != null ? (
+            <Row key={`upgrade-approval-${target.id}`} gap="xs" align="center" wrap>
+              <Code>{result.approval.command}</Code>
+              <Button
+                key={`upgrade-approval-copy-${target.id}`}
+                size="xs"
+                variant="ghost"
+                onPress={() => void copyCommand(result.approval?.command ?? '')}
+              >
+                复制
+              </Button>
+            </Row>
+          ) : null}
+        </Stack>
+      </Callout>
     )
   }
   return (
-    <Stack gap="xs">
-      <Text muted size="xs">
-        {`Flow 插件 v${current.versions.plugin} · ${workflow ?? 'orca-workflow 版本未知'}`}
-      </Text>
-      {current.wslWorkflows.map((entry) => (
-        <Text key={`wsl-version-${entry.hostId}`} muted size="xs">
-          {`${entry.hostLabel} · ${entry.workflow ?? 'orca-workflow 版本未知'}`}
+    <Callout key={`upgrade-result-${target.id}`} tone="warning" icon="warning">
+      面板插件升级结果未知：10 分钟内版本没有变化，请在终端运行 orca plugin list 查看
+    </Callout>
+  )
+}
+
+function UpgradeTargetRow({ target, job }: { target: UpgradeTarget; job: FlowPanelSnapshot['upgradeJob'] }) {
+  const manualCommand = target.manualCommand
+  const confirming = read(upgradeConfirmTarget) === target.id
+  const upgrading = job !== null && job.targetId === target.id
+  const rejection = read(upgradeRejection)
+  // Manual-command rows render no button at all; only a running job disables the others.
+  const upgradeDisabled = job !== null
+  return (
+    <Box background="muted" radius="sm" padding="sm" direction="column" gap="xs">
+      <Row key={`upgrade-header-${target.id}`} justify="between" align="center" gap="xs" wrap>
+        <Text weight="medium">{target.label}</Text>
+        {upgrading ? (
+          <Row key={`upgrade-progress-${target.id}`} gap="xs" align="center">
+            <Spinner key={`upgrade-spinner-${target.id}`} label="正在升级" labelHidden />
+            <Text key={`upgrade-progress-text-${target.id}`} size="xs">
+              正在升级…
+            </Text>
+          </Row>
+        ) : manualCommand !== null ? null : target.upgradable ? (
+          <Button
+            key={`upgrade-action-${target.id}`}
+            size="sm"
+            variant="ghost"
+            disabled={upgradeDisabled}
+            onPress={() => {
+              set(upgradeConfirmTarget, target.id)
+              set(upgradeRejection, null)
+            }}
+          >
+            升级
+          </Button>
+        ) : isUpToDate(target) ? (
+          <Badge key={`upgrade-current-${target.id}`} tone="success">
+            已是最新
+          </Badge>
+        ) : null}
+      </Row>
+      <Row key={`upgrade-versions-${target.id}`} gap="sm" align="center" wrap>
+        <Text muted size="xs">{`当前：${versionText(target.current)}`}</Text>
+        <Text muted size="xs">{`最新：${versionText(target.latest)}`}</Text>
+        <Text muted size="xs">{`较新版本：${newerVersionsText(target)}`}</Text>
+      </Row>
+      {target.note !== null ? (
+        <Text key={`upgrade-note-${target.id}`} muted size="xs">
+          {target.note}
         </Text>
-      ))}
+      ) : null}
+      {target.error !== null ? (
+        <Text key={`upgrade-error-${target.id}`} tone="danger" size="xs">
+          {`查询失败：${target.error}`}
+        </Text>
+      ) : null}
+      {manualCommand !== null ? (
+        <Row
+          key={`upgrade-manual-${target.id}`}
+          justify="between"
+          align="center"
+          gap="xs"
+          wrap
+        >
+          <Code>{target.manualCommand}</Code>
+          <Button
+            key={`upgrade-copy-${target.id}`}
+            size="xs"
+            variant="ghost"
+            onPress={() => void copyCommand(manualCommand)}
+          >
+            复制
+          </Button>
+        </Row>
+      ) : null}
+      {confirming && !upgrading ? (
+        <Box
+          key={`upgrade-confirm-area-${target.id}`}
+          background="card"
+          border
+          radius="sm"
+          padding="sm"
+          direction="column"
+          gap="xs"
+        >
+          <Text key={`upgrade-confirm-text-${target.id}`} size="sm">
+            {`将 ${target.label} 从 ${versionText(target.current)} 升到 ${versionText(target.latest)}`}
+          </Text>
+          <Text key={`upgrade-confirm-note-${target.id}`} muted size="xs">
+            {upgradeConfirmNote(target.kind)}
+          </Text>
+          <Row key={`upgrade-confirm-actions-${target.id}`} gap="xs" align="center">
+            <Button
+              key={`upgrade-confirm-${target.id}`}
+              size="sm"
+              variant="solid"
+              onPress={() => void requestUpgrade(target)}
+            >
+              确认升级
+            </Button>
+            <Button
+              key={`upgrade-cancel-${target.id}`}
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                set(upgradeConfirmTarget, null)
+                set(upgradeRejection, null)
+              }}
+            >
+              取消
+            </Button>
+          </Row>
+          {rejection !== null && rejection.targetId === target.id ? (
+            <Text key={`upgrade-rejection-${target.id}`} tone="danger" size="xs">
+              {`无法升级：${rejection.reason}`}
+            </Text>
+          ) : null}
+        </Box>
+      ) : null}
+      <UpgradeResultBlock target={target} />
+    </Box>
+  )
+}
+
+function UpgradeSection({ current }: { current: FlowPanelSnapshot }) {
+  const open = read(upgradeSectionOpen)
+  const checking = current.upgradeCheck.checking
+  const checkedAt = current.upgradeCheck.checkedAt
+  const job = current.upgradeJob
+  const upgradableCount = current.upgrades.filter((target) => target.upgradable).length
+  return (
+    <Stack gap="xs">
+      <Row key="upgrade-section-header" justify="between" align="center" gap="xs" wrap>
+        <Row key="upgrade-section-title" gap="xs" align="center">
+          <Button
+            key="upgrade-section-toggle"
+            variant="ghost"
+            onPress={() => set(upgradeSectionOpen, !open)}
+          >
+            {`${open ? '▾' : '›'} 版本与升级`}
+          </Button>
+          {upgradableCount > 0 ? (
+            <Badge key="upgrade-count" tone="warning">
+              {`${upgradableCount} 个可升级`}
+            </Badge>
+          ) : null}
+        </Row>
+        <Row key="upgrade-section-tools" gap="xs" align="center">
+          {checking ? <Spinner key="upgrade-checking" label="正在检查更新" labelHidden /> : null}
+          <Button
+            key="upgrade-check-updates"
+            size="sm"
+            variant="ghost"
+            icon="refresh"
+            disabled={checking}
+            onPress={() => void checkUpdates()}
+          >
+            检查更新
+          </Button>
+          <Text key="upgrade-last-check" muted size="xs">
+            {checkedAt === null ? (
+              '尚未检查'
+            ) : (
+              <>
+                上次检查：<RelativeTime at={checkedAt} />
+              </>
+            )}
+          </Text>
+        </Row>
+      </Row>
+      {open
+        ? current.upgrades.map((target) => (
+            <UpgradeTargetRow key={`upgrade-target-${target.id}`} target={target} job={job} />
+          ))
+        : null}
     </Stack>
   )
 }
@@ -807,7 +1094,8 @@ export default function Panel() {
       ) : (
         <ProjectSections current={current} />
       )}
-      <VersionFooter current={current} />
+      <Separator />
+      <UpgradeSection current={current} />
     </Stack>
   )
 }
