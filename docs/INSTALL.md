@@ -19,8 +19,9 @@
 | Windows，Flow 项目在 WSL2 host 里（orca-workflow 在 Windows 上的官方用法） | 能（装在 Windows 桌面版上） | 能：面板显示各 WSL environment 的项目；未连接的 environment 显示分节级提示（2026-12-23 真机验收通过） |
 | 只有 headless `orca serve`（无桌面版） | 不能 | — |
 
-如果用户的 Flow 都在 WSL2 里，不需要在 Windows 侧放 flowctl.mjs；按第 1 节在 WSL 里安装
-orca-workflow 即可。
+如果用户的 Flow 都在 WSL2 里，不需要在 Windows 侧放 flowctl.mjs、`git` 或 `gh`；按 orca-workflow 的
+[Windows 从零安装](https://github.com/allanpk716/orca-workflow/blob/main/docs/setup/windows.md)在 WSL 里装好
+即可，那篇的第 7 步就是安装本插件。
 
 判断项目注册在哪：运行 `orca repo list --json`，列出的 `path` 是 Windows 路径（`C:/...` 或
 `C:\...`）的就是本机项目。WSL 里的项目不会出现在这个列表里。
@@ -33,10 +34,10 @@ orca-workflow 即可。
 |---|---|---|
 | `orca status --json` | `result.app.running` 为 `true`，`result.runtime.appVersion` ≥ `1.4.259` | 启动 Orca 桌面版（`orca open`），或升级 Orca |
 | `orca plugin list --json` | `ok: true` | 返回插件系统关闭时，运行 `orca plugin system on` |
-| `git --version` | 打印版本 | 安装 Git（Windows 装 Git for Windows） |
-| `gh auth status` | 已登录 github.com | `gh auth login`，然后 `gh auth setup-git` |
+| `git --version`（只有本机项目需要） | 打印版本 | 安装 Git（Windows 装 Git for Windows） |
+| `gh auth status`（只有用 GitHub Tracker 的本机项目需要；文件 Tracker 和 WSL 项目不需要） | 已登录 github.com | `gh auth login`，然后 `gh auth setup-git` |
 | Windows 本机 flowctl.mjs 存在（见下；只有本机项目需要） | `node <路径> version` 打印 `orca-workflow v…` | 本机项目显示「未找到 orca-workflow」；如果没有任何 WSL 项目，整面板显示该引导 |
-| WSL flowctl.mjs 存在（WSL 项目需要） | 在 WSL 里 `node ~/.claude/skills/flow/flowctl.mjs version` 打印 `orca-workflow v…` | 在 WSL 里按 orca-workflow README 运行 `./install.sh`，或在插件设置里填 `wslFlowctlPath` |
+| WSL flowctl.mjs 存在（WSL 项目需要） | 在 WSL 里 `node ~/.claude/skills/flow/flowctl.mjs version` 打印 `orca-workflow v…` | 在 WSL 里按 orca-workflow 的 `docs/setup/windows.md` 安装，或在插件设置里填 `wslFlowctlPath` |
 
 **PATH 注意**：插件 worker 继承 Orca 桌面版**启动时**的 PATH，并从中调用 `gh`、`git`、`orca`。
 如果是在 Orca 启动之后才装的 `gh`/`git`，必须完全退出并重开 Orca。
@@ -142,13 +143,13 @@ Windows 上解析 JSON 输出的注意事项：
 |---|---|---|
 | `error.kind: "flowctl_missing"` | 找不到或无法 import flowctl.mjs | 回到「放置 flowctl.mjs」，然后按第 5 节触发刷新 |
 | `hostErrors` 里某项为「…未连接：在 Orca 里连接该 WSL host 后自动恢复」 | 对应 WSL environment 未连接 | 在 Orca 里连接该 WSL host；连接后刷新会自动恢复 |
-| 项目 `error` 含 `none of the git remotes … point to a known GitHub host` | 该仓库不在 GitHub 上（例如内网 GitLab） | 可以忽略：Flow 只支持 GitHub 仓库；不想看到它就在 Orca 里隐藏该项目 |
+| 项目 `error` 含 `none of the git remotes … point to a known GitHub host` | 该仓库不在 GitHub 上（例如内网 GitLab） | 在该仓库运行 `/flow tracker files` 改用文件 Tracker；不用 Flow 就忽略，或在 Orca 里隐藏该项目 |
 | 项目 `error: "no git remotes found"` | 本地仓库没配 remote | 同上 |
 | 项目 `error` 含 `gh` 认证错误 | Orca 进程看不到已登录的 gh | 在 Orca 所在系统里运行 `gh auth login`，然后重启 Orca |
 
 ## 5. 装完以后再补 flowctl、改 PATH 或改设置：触发刷新
 
-刷新节奏：有活跃 Flow 的仓库每 30 秒刷新一次，空闲仓库每 5 分钟探测一次。补装 flowctl 后，按下面
+刷新节奏：有活跃 Flow 的仓库每 60 秒刷新一次，空闲仓库每 5 分钟探测一次。补装 flowctl 后，按下面
 任一方式立即刷新：
 
 - 在 Orca 右侧栏「Flow 进度」面板里点「刷新」。
@@ -173,9 +174,9 @@ POSIX 绝对路径，`~/` 会按 `$HOME` 展开。该设置对每个发行版生
   内容也只会返回 `approval: "kept"`，仍然固定在原 commit。
 - 发布 tag 之后：运行 `orca plugin update allanpk716.flow --json`。新版本权限变化时会再要求
   `--approve`。
-- 卸载：`orca plugin uninstall allanpk716.flow`。这条命令未在本次评估中实测。
+- 卸载：`orca plugin uninstall allanpk716.flow`（2026-12-26 在 Windows、Orca 1.4.316 上实测可用）。
 
-## 7. 已知限制（v0.4，Windows 相关）
+## 7. 已知限制（Windows 相关）
 
 - WSL 项目要求该发行版里的 orca-workflow 支持 `flowctl status --json`（orca-workflow `71c95cb` 起）；
   旧版会让对应分节显示 JSON 解析失败。
@@ -187,6 +188,14 @@ POSIX 绝对路径，`~/` 会按 `$HOME` 展开。该设置对每个发行版生
 - 非 GitHub 仓库和没有 remote 的仓库会以「刷新失败」分节出现在面板里，属于噪音，不影响其他项目。
 - 面板里出现「#N 已中断 → /flow resume N」：如果这个 Flow 的 coordinator 跑在另一台机器上，本机
   看到的就是「已中断」。这是 statusModel 按本机 Orca 状态给出的判断，不代表 Flow 真的停了。
+
+## 附：Windows 实测记录（2026-12-26，v0.5.1）
+
+Orca for Windows 1.4.323，NUC10（Win11）。先卸载旧插件，再从 GitHub 重装并批准，状态 `running`。新建的
+WSL2 发行版里跑一个文件 Tracker 的 Flow，Windows 侧没有 flowctl、也不需要 `gh`：快照 `error: null`、
+`hostErrors` 为空，`demo` 分节的 `hostLabel` 是 `Ubuntu-flow (WSL)`，正确显示 `stage:review`、票 1/1、
+coordinator 在线，以及 orca-workflow 版本 v1.6.1。没装 orca-workflow 的另一个发行版只在自己的分节里提示
+「WSL 里未找到 orca-workflow」，不影响其他项目。
 
 ## 附：Windows 实测记录（2026-12-23，v0.4.0）
 
