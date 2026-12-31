@@ -14,6 +14,7 @@ import {
   upgradableNoteSnapshot,
   upgradableSnapshot,
   UPGRADE_CHECKED_AT,
+  upgradeRefusedSnapshot,
   upgradeResultSnapshot,
   upgradingSnapshot,
   WSL_WORKFLOW_VERSION,
@@ -348,7 +349,11 @@ test('opens the upgrade confirm area and cancels it without a request', async ()
 
   await view.press({ testId: 'upgrade-action-workflow:local' })
   assert.ok(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
-  assert.ok(view.find({ text: '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会被拒绝' }))
+  assert.ok(
+    view.find({
+      text: '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会先被拒绝，之后可以选择强制升级'
+    })
+  )
   assert.ok(view.find({ role: 'button', text: '确认升级' }))
 
   await view.press({ testId: 'upgrade-cancel-workflow:local' })
@@ -407,6 +412,92 @@ test('shows the rejection reason when the worker refuses a confirmed upgrade', a
   // The confirm area stays available for a retry, and the worker's reason is visible.
   assert.ok(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
   assert.ok(view.find({ text: '无法升级：已有升级任务在运行' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('cancels force confirmation and returns to a normal upgrade', async () => {
+  const requested: { targetId: string; force?: boolean }[] = []
+  const host = snapshotHost(upgradeRefusedSnapshot(), {
+    'flow.upgrade': (input: { targetId: string; force?: boolean }) => {
+      requested.push(input)
+      return { accepted: true, reason: null }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-force-workflow:local' })
+  assert.ok(view.find({ text: '将强制把 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
+  assert.ok(
+    view.find({
+      text: '正在运行的 Flow 会在中途换用新版本的 flowctl，可能出错；请先确认这些 Flow 可以承受'
+    })
+  )
+  assert.ok(view.find({ role: 'button', text: '确认强制升级' }))
+
+  await view.press({ testId: 'upgrade-cancel-workflow:local' })
+  assert.equal(view.find({ text: '将强制把 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }), null)
+  assert.equal(view.find({ role: 'button', text: '确认强制升级' }), null)
+
+  await view.press({ testId: 'upgrade-action-workflow:local' })
+  assert.ok(view.find({ text: '将 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
+  assert.ok(
+    view.find({
+      text: '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会先被拒绝，之后可以选择强制升级'
+    })
+  )
+  await view.press({ testId: 'upgrade-confirm-workflow:local' })
+  assert.deepEqual(requested, [{ targetId: 'workflow:local' }])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('confirms a forced workflow upgrade and disables it while a job runs', async () => {
+  const requested: { targetId: string; force?: boolean }[] = []
+  const host = snapshotHost(upgradeRefusedSnapshot(), {
+    'flow.upgrade': (input: { targetId: string; force?: boolean }) => {
+      requested.push(input)
+      return { accepted: true, reason: null }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-force-workflow:local' })
+  await view.press({ testId: 'upgrade-confirm-workflow:local' })
+  assert.deepEqual(requested, [{ targetId: 'workflow:local', force: true }])
+  assert.equal(view.find({ text: '将强制把 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }), null)
+
+  const running = upgradeRefusedSnapshot()
+  running.upgradeJob = { targetId: 'workflow:local', startedAt: UPGRADE_CHECKED_AT + 2_000 }
+  await view.post('flow.changed', { snapshot: running })
+  const forceButton = view.find({ testId: 'upgrade-force-workflow:local' })
+  assert.ok(forceButton != null)
+  assert.equal(forceButton.disabled, true)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('keeps force confirmation when the worker refuses it', async () => {
+  const requested: { targetId: string; force?: boolean }[] = []
+  const host = snapshotHost(upgradeRefusedSnapshot(), {
+    'flow.upgrade': (input: { targetId: string; force?: boolean }) => {
+      requested.push(input)
+      return { accepted: false, reason: '当前状态不能强制升级' }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ role: 'button', text: /版本与升级/ })
+
+  await view.press({ testId: 'upgrade-force-workflow:local' })
+  await view.press({ testId: 'upgrade-confirm-workflow:local' })
+  assert.deepEqual(requested, [{ targetId: 'workflow:local', force: true }])
+  assert.ok(view.find({ text: '将强制把 orca-workflow（本机） 从 v1.4.0 升到 v1.6.0' }))
+  assert.ok(view.find({ text: '无法升级：当前状态不能强制升级' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
@@ -532,7 +623,7 @@ test('renders the unknown plugin upgrade result after the ten minute deadline', 
   await view.unmount()
 })
 
-test('shows a refused upgrade reason as-is and offers no force button', async () => {
+test('shows an old refused result as-is and offers no force button', async () => {
   const snapshot = upgradableSnapshot()
   const local = snapshot.upgrades[1]
   if (local === undefined) throw new Error('missing local target')
@@ -553,7 +644,8 @@ test('shows a refused upgrade reason as-is and offers no force button', async ()
       text: '本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请加 --force'
     })
   )
-  assert.equal(view.find({ role: 'button', text: /--force/ }), null)
+  assert.equal(view.find({ testId: 'upgrade-force-workflow:local' }), null)
+  assert.equal(view.find({ role: 'button', text: '强制升级' }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()

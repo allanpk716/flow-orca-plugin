@@ -21,6 +21,7 @@ import {
 import './protocol'
 import type {
   FlowPanelSnapshot,
+  FlowctlUpgradeResult,
   FlowctlVersionEntry,
   GithubThrottle,
   HostError,
@@ -94,9 +95,14 @@ export interface FlowWorkerDeps {
   runLocalUpgrade: (request: {
     flowctlPath: string | null
     target: 'workflow' | 'plugin'
+    force?: boolean
   }) => Promise<UpgradeRunResult>
   /** Runs `flowctl upgrade workflow --json` inside a WSL distribution. */
-  runWslUpgrade: (request: { distro: string; flowctlPath: string }) => Promise<UpgradeRunResult>
+  runWslUpgrade: (request: {
+    distro: string
+    flowctlPath: string
+    force?: boolean
+  }) => Promise<UpgradeRunResult>
 }
 
 const defaultFlowWorkerDeps: FlowWorkerDeps = {
@@ -367,8 +373,22 @@ function buildUpgradeTargets(
   return targets
 }
 
+/** True only for a workflow refusal that flowctl says can be bypassed with --force. */
+function isForceableUpgradeResult(
+  targetKind: UpgradeTarget['kind'],
+  result: FlowctlUpgradeResult
+): boolean {
+  return (
+    targetKind === 'workflow' &&
+    result.status === 'refused' &&
+    result.reason !== null &&
+    result.reason.includes('--force')
+  )
+}
+
 /** Maps one upgrade run onto the panel's result view; a failed run is a failed result. */
 function upgradeResultViewOf(
+  targetKind: UpgradeTarget['kind'],
   run: UpgradeRunResult,
   from: string | null,
   at: number
@@ -384,6 +404,7 @@ function upgradeResultViewOf(
       at
     }
   }
+  const forceable = isForceableUpgradeResult(targetKind, run.result)
   return {
     status: run.result.status,
     from: run.result.from,
@@ -391,6 +412,7 @@ function upgradeResultViewOf(
     reason: run.result.reason,
     rollback: run.result.rollback,
     approval: run.result.approval,
+    ...(forceable ? { forceable: true } : {}),
     at
   }
 }
@@ -724,7 +746,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
   }
 
   /** Runs one workflow upgrade, then re-reads the host's version and refreshes it once. */
-  async function runUpgrade(target: UpgradeTarget): Promise<void> {
+  async function runUpgrade(target: UpgradeTarget, force: boolean): Promise<void> {
     const host = upgradeHostOf(target, versionHosts)
     await publishCurrent()
     try {
@@ -732,13 +754,18 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
         target.id === 'workflow:local'
           ? await deps.runLocalUpgrade({
               flowctlPath: await readConfiguredFlowctlPath(),
-              target: 'workflow'
+              target: 'workflow',
+              ...(force ? { force: true } : {})
             })
           : await deps.runWslUpgrade({
               distro: host.distro ?? '',
-              flowctlPath: await wslUpgradeFlowctlPath(host)
+              flowctlPath: await wslUpgradeFlowctlPath(host),
+              ...(force ? { force: true } : {})
             })
-      targetResults.set(target.id, upgradeResultViewOf(run, target.current, deps.now()))
+      targetResults.set(
+        target.id,
+        upgradeResultViewOf(target.kind, run, target.current, deps.now())
+      )
     } catch (error) {
       targetResults.set(target.id, {
         status: 'failed',
@@ -793,7 +820,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     } catch (error) {
       run = { status: 'error', message: conciseError(errorMessage(error)) }
     }
-    const view = upgradeResultViewOf(run, target.current, deps.now())
+    const view = upgradeResultViewOf(target.kind, run, target.current, deps.now())
     targetResults.set('plugin', view)
     // failed / approval_required / refused / up-to-date all leave the old plugin in place.
     if (
@@ -1188,7 +1215,7 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     return immediate
   })
 
-  orca.panels.handle('flow.upgrade', async ({ targetId }) => {
+  orca.panels.handle('flow.upgrade', async ({ targetId, force }) => {
     if (closed) return { accepted: false, reason: '插件已停止' }
     if (upgradeJob !== null) return { accepted: false, reason: '已有升级任务在运行' }
     const target = upgradeTargets.find((candidate) => candidate.id === targetId)
@@ -1199,8 +1226,15 @@ export function createFlowWorker(orca: OrcaWorkerApi, deps: FlowWorkerDeps): Flo
     if (target.kind === 'plugin' && !versionResults.has('local')) {
       return { accepted: false, reason: '目标不可升级' }
     }
+    if (force === true) {
+      const savedResult = targetResults.get(target.id) ?? target.result
+      if (target.kind !== 'workflow' || savedResult?.forceable !== true) {
+        return { accepted: false, reason: '当前状态不能强制升级' }
+      }
+    }
     upgradeJob = { targetId, startedAt: deps.now() }
-    const run = target.kind === 'plugin' ? runPluginUpgrade(target) : runUpgrade(target)
+    const run =
+      target.kind === 'plugin' ? runPluginUpgrade(target) : runUpgrade(target, force === true)
     void run.catch((error) => {
       orca.log(`flow upgrade failed: ${errorMessage(error)}`)
     })

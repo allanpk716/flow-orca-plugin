@@ -9,6 +9,7 @@ import {
   normalSnapshot,
   pluginApprovalResultSnapshot,
   repoFailedSnapshot,
+  upgradeRefusedSnapshot,
   upgradeResultSnapshot,
   upgradableSnapshot,
   wslSnapshot
@@ -72,6 +73,13 @@ export default defineCheck({
   'plugin-approval-result': {
     requests: {
       'flow.getState': () => pluginApprovalResultSnapshot(),
+      'flow.upgrade': () => ({ accepted: true, reason: null }),
+      'flow.copy': () => ({ copied: true })
+    }
+  },
+  'upgrade-refused': {
+    requests: {
+      'flow.getState': () => upgradeRefusedSnapshot(),
       'flow.upgrade': () => ({ accepted: true, reason: null }),
       'flow.copy': () => ({ copied: true })
     }

@@ -58,11 +58,15 @@ test('builds the WSL version script with and without refresh', () => {
   assert.equal(wslVersionScript('~/.claude/skills/flow/flowctl.mjs', false).includes('--refresh'), false)
 })
 
-test('builds the WSL upgrade script without a force flag', () => {
+test('builds the WSL upgrade script with and without a force flag', () => {
   const script = wslUpgradeScript('~/.claude/skills/flow/flowctl.mjs')
   assert.match(script, /exec node "\$flowctl" upgrade workflow --json$/)
   assert.equal(script.includes('--force'), false)
   assert.equal(script.includes('--refresh'), false)
+  assert.match(
+    wslUpgradeScript('~/.claude/skills/flow/flowctl.mjs', true),
+    /exec node "\$flowctl" upgrade workflow --force --json$/
+  )
 })
 
 test('parses status JSON and separates the flowctl version', () => {

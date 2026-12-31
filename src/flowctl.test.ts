@@ -544,11 +544,26 @@ process.exit(1)
     assert.equal(result.result.reason, '本机还有 Flow 在跑：#118')
   }
 
+  process.env.FLOW_UPGRADE_ARGS_FILE = requestedPath
+  try {
+    result = await runFlowctlUpgrade({ flowctlPath: flowctl, target: 'workflow', force: true })
+  } finally {
+    if (previous === undefined) delete process.env.FLOW_UPGRADE_ARGS_FILE
+    else process.env.FLOW_UPGRADE_ARGS_FILE = previous
+  }
+  assert.equal(result.status, 'ok')
+  assert.deepEqual(JSON.parse(await readFile(requestedPath, 'utf8')), [
+    'upgrade',
+    'workflow',
+    '--force',
+    '--json'
+  ])
+
   // The plugin upgrade runs the plugin command without a version and without --approve.
   let pluginRun: Awaited<ReturnType<typeof runFlowctlUpgrade>>
   process.env.FLOW_UPGRADE_ARGS_FILE = requestedPath
   try {
-    pluginRun = await runFlowctlUpgrade({ flowctlPath: flowctl, target: 'plugin' })
+    pluginRun = await runFlowctlUpgrade({ flowctlPath: flowctl, target: 'plugin', force: true })
   } finally {
     if (previous === undefined) delete process.env.FLOW_UPGRADE_ARGS_FILE
     else process.env.FLOW_UPGRADE_ARGS_FILE = previous

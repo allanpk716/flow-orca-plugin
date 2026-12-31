@@ -24,7 +24,9 @@ WSL environment 的当前版本、最新版本与较新版本。worker 启动时
 说明。可升级的行点「升级」先出现确认区，确认后 worker 运行 `flowctl upgrade
 workflow|plugin --json`（升级期间暂停对应 host 的刷新，结束后重读版本并完整刷新）；插件自升级
 先把 `pendingPluginUpgrade` 记录写进插件 storage，重载后的新 worker 据此显示一次「面板插件已从
-a 升到 b」，10 分钟内版本没变则提示结果未知。新版本申请权限时面板只展示权限列表和可复制的
+a 升到 b」，10 分钟内版本没变则提示结果未知。orca-workflow 因本机有 Flow 在跑（或无法确认）被拒绝后，
+该行会提供「强制升级」；二次确认后 worker 以 `flowctl upgrade workflow --force --json` 重跑，本机和
+WSL 都支持，运行中的 Flow 可能在中途换用新版本 flowctl。新版本申请权限时面板只展示权限列表和可复制的
 `--approve` 命令，绝不代用户批准。
 
 ## 安装
@@ -87,7 +89,7 @@ orca plugin check . --json
 
 ## 截图
 
-八个 deterministic 场景：
+九个 deterministic 场景：
 
 ```sh
 orca plugin shot . --scenario normal --panel flow --width 420
@@ -98,6 +100,7 @@ orca plugin shot . --scenario github-cooldown --panel flow --width 420
 orca plugin shot . --scenario wsl --panel flow --width 420
 orca plugin shot . --scenario upgrades --panel flow --width 420
 orca plugin shot . --scenario upgrades-current --panel flow --width 420
+orca plugin shot . --scenario upgrade-refused --panel flow --width 420
 ```
 
 安装后的真机面板和状态栏：

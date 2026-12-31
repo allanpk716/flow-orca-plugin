@@ -189,6 +189,29 @@ export function pluginApprovalResultSnapshot(): FlowPanelSnapshot {
   }
 }
 
+export function upgradeRefusedSnapshot(): FlowPanelSnapshot {
+  const base = upgradableSnapshot()
+  const local = base.upgrades[1] as UpgradeTarget
+  const refused: UpgradeResultView = {
+    status: 'refused',
+    from: 'v1.4.0',
+    to: 'v1.6.0',
+    reason: '本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请加 --force',
+    rollback: null,
+    approval: null,
+    forceable: true,
+    at: REFRESHED_AT - 55_000
+  }
+  return {
+    ...base,
+    upgrades: [
+      base.upgrades[0] as UpgradeTarget,
+      { ...local, result: refused },
+      base.upgrades[2] as UpgradeTarget
+    ]
+  }
+}
+
 export function normalSnapshot(): FlowPanelSnapshot {
   const alphaModel = statusModelFixture({
     running: [

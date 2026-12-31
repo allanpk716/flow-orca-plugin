@@ -363,8 +363,12 @@ interface WorkerHarness {
   wslStatusRequests: { distro: string; projectPath: string; flowctlPath: string }[]
   localVersionRequests: { flowctlPath: string | null; refresh: boolean }[]
   wslVersionRequests: { distro: string; flowctlPath: string; refresh: boolean }[]
-  localUpgradeRequests: { flowctlPath: string | null; target: 'workflow' | 'plugin' }[]
-  wslUpgradeRequests: { distro: string; flowctlPath: string }[]
+  localUpgradeRequests: {
+    flowctlPath: string | null
+    target: 'workflow' | 'plugin'
+    force?: boolean
+  }[]
+  wslUpgradeRequests: { distro: string; flowctlPath: string; force?: boolean }[]
 }
 
 interface HarnessOptions {
@@ -394,10 +398,10 @@ interface HarnessOptions {
   localVersionResult?: () => VersionQueryResult | Promise<VersionQueryResult>
   wslVersionResult?: (request: { distro: string; refresh: boolean }) => VersionQueryResult
   localUpgradeResult?: (
-    request: { flowctlPath: string | null; target: 'workflow' | 'plugin' }
+    request: { flowctlPath: string | null; target: 'workflow' | 'plugin'; force?: boolean }
   ) => UpgradeRunResult | Promise<UpgradeRunResult>
   wslUpgradeResult?: (
-    request: { distro: string; flowctlPath: string }
+    request: { distro: string; flowctlPath: string; force?: boolean }
   ) => UpgradeRunResult | Promise<UpgradeRunResult>
 }
 
@@ -1246,15 +1250,16 @@ test('a version check that finishes after an upgrade keeps the upgraded row', as
   await worker.deactivate()
 })
 
-test('runs a WSL workflow upgrade in its distribution and refreshes only that host', async () => {
-  const wslUpgradeRequests: { distro: string; flowctlPath: string }[] = []
+test('runs and force-retries a WSL workflow upgrade in its distribution', async () => {
+  const wslUpgradeRequests: { distro: string; flowctlPath: string; force?: boolean }[] = []
   let wslVersionCalls = 0
+  let upgradeRuns = 0
   const { worker, wslVersionRequests, wslStatusRequests, statusModelCalls, currentTime } =
     await mountFlowWorker({
       wslEnabled: true,
       wslVersionResult: () => {
         wslVersionCalls += 1
-        return wslVersionCalls === 1
+        return wslVersionCalls <= 2
           ? okVersionResult({
               workflow: {
                 current: 'v1.3.0',
@@ -1267,7 +1272,15 @@ test('runs a WSL workflow upgrade in its distribution and refreshes only that ho
       },
       wslUpgradeResult: (request) => {
         wslUpgradeRequests.push(request)
-        return okUpgradeRun({ from: 'v1.3.0', to: 'v1.6.0' })
+        upgradeRuns += 1
+        return upgradeRuns === 1
+          ? okUpgradeRun({
+              status: 'refused',
+              from: 'v1.3.0',
+              to: 'v1.6.0',
+              reason: '本机还有 Flow 在跑：#118；确认要升级请加 --force'
+            })
+          : okUpgradeRun({ from: 'v1.3.0', to: 'v1.6.0' })
       }
     })
   assert.equal(statusModelCalls.length, 2)
@@ -1287,7 +1300,32 @@ test('runs a WSL workflow upgrade in its distribution and refreshes only that ho
     postedSnapshots(worker).some(
       (snapshot) =>
         snapshot.upgradeJob === null &&
-        upgradeRow(snapshot, 'workflow:wsl:ubuntu-24.04')?.result != null
+        upgradeRow(snapshot, 'workflow:wsl:ubuntu-24.04')?.result?.forceable === true
+    )
+  )
+  currentTime.value = 4_000
+  assert.deepEqual(
+    await worker.request('flow.upgrade', {
+      targetId: 'workflow:wsl:ubuntu-24.04',
+      force: true
+    }),
+    { accepted: true, reason: null }
+  )
+  await until(() => wslUpgradeRequests.length === 2)
+  assert.deepEqual(wslUpgradeRequests, [
+    { distro: 'Ubuntu-24.04', flowctlPath: '~/.claude/skills/flow/flowctl.mjs' },
+    {
+      distro: 'Ubuntu-24.04',
+      flowctlPath: '~/.claude/skills/flow/flowctl.mjs',
+      force: true
+    }
+  ])
+
+  await until(() =>
+    postedSnapshots(worker).some(
+      (snapshot) =>
+        snapshot.upgradeJob === null &&
+        upgradeRow(snapshot, 'workflow:wsl:ubuntu-24.04')?.result?.status === 'upgraded'
     )
   )
   const done = lastSnapshot(worker)
@@ -1298,12 +1336,12 @@ test('runs a WSL workflow upgrade in its distribution and refreshes only that ho
     reason: null,
     rollback: null,
     approval: null,
-    at: currentTime.value
+    at: 4_000
   })
   assert.equal(upgradeRow(done, 'workflow:wsl:ubuntu-24.04')?.current, 'v1.6.0')
   assert.equal(upgradeRow(done, 'workflow:wsl:ubuntu-24.04')?.upgradable, false)
-  assert.deepEqual(wslVersionRequests.map((request) => request.refresh), [false, false])
-  await until(() => wslStatusRequests.length === 2)
+  assert.deepEqual(wslVersionRequests.map((request) => request.refresh), [false, false, false])
+  await until(() => wslStatusRequests.length === 3)
   assert.equal(statusModelCalls.length, 2)
   await worker.deactivate()
 })
@@ -1655,6 +1693,13 @@ test('rejects upgrade requests for busy, missing, or non-upgradable targets', as
     accepted: false,
     reason: '目标不可升级'
   })
+  assert.deepEqual(
+    await worker.request('flow.upgrade', { targetId: 'workflow:local', force: true }),
+    {
+      accepted: false,
+      reason: '当前状态不能强制升级'
+    }
+  )
   assert.deepEqual(await worker.request('flow.upgrade', { targetId: 'workflow:local' }), {
     accepted: true,
     reason: null
@@ -1676,7 +1721,7 @@ test('rejects upgrade requests for busy, missing, or non-upgradable targets', as
   await worker.deactivate()
 })
 
-test('maps refused and up-to-date workflow results onto the row', async () => {
+test('maps forceable refusals and accepts a forced workflow retry', async () => {
   const runs: UpgradeRunResult[] = [
     {
       status: 'ok',
@@ -1701,7 +1746,7 @@ test('maps refused and up-to-date workflow results onto the row', async () => {
         upgradeCommand: '/flow upgrade workflow'
       }
     })
-  const { worker } = await mountFlowWorker({
+  const { worker, localUpgradeRequests } = await mountFlowWorker({
     localVersionResult: upgradable,
     localUpgradeResult: () => runs.shift() ?? { status: 'error', message: 'no run left' }
   })
@@ -1720,6 +1765,82 @@ test('maps refused and up-to-date workflow results onto the row', async () => {
     upgradeRow(refused, 'workflow:local')?.result?.reason,
     '本机还有 Flow 在跑：#118（~/orca/flow-orca-plugin）；确认要升级请加 --force'
   )
+  assert.equal(upgradeRow(refused, 'workflow:local')?.result?.forceable, true)
+  assert.deepEqual(localUpgradeRequests, [{ flowctlPath: null, target: 'workflow' }])
+
+  assert.deepEqual(
+    await worker.request('flow.upgrade', { targetId: 'workflow:local', force: true }),
+    {
+      accepted: true,
+      reason: null
+    }
+  )
+  await until(() =>
+    postedSnapshots(worker).some(
+      (snapshot) => upgradeRow(snapshot, 'workflow:local')?.result?.status === 'up-to-date'
+    )
+  )
+  assert.deepEqual(localUpgradeRequests, [
+    { flowctlPath: null, target: 'workflow' },
+    { flowctlPath: null, target: 'workflow', force: true }
+  ])
+  const upToDate = lastSnapshot(worker)
+  assert.deepEqual(upgradeRow(upToDate, 'workflow:local')?.result?.to, 'v1.6.0')
+  assert.equal('forceable' in (upgradeRow(upToDate, 'workflow:local')?.result ?? {}), false)
+
+  assert.deepEqual(
+    await worker.request('flow.upgrade', { targetId: 'workflow:local', force: true }),
+    {
+      accepted: false,
+      reason: '当前状态不能强制升级'
+    }
+  )
+  await worker.deactivate()
+})
+
+test('does not mark non-forceable refusals or plugin results as forceable', async () => {
+  let workflowRefusals = 0
+  const { worker, localUpgradeRequests } = await mountFlowWorker({
+    localVersionResult: () =>
+      okVersionResult({
+        workflow: {
+          current: 'v1.4.0',
+          latest: 'v1.6.0',
+          newer: ['v1.6.0'],
+          upgradeCommand: '/flow upgrade workflow'
+        },
+        plugin: {
+          current: `v${PLUGIN_VERSION}`,
+          latest: 'v0.6.0',
+          newer: ['v0.6.0'],
+          upgradeCommand: '/flow upgrade plugin'
+        }
+      }),
+    localUpgradeResult: (request) => {
+      if (request.target === 'plugin') {
+        return okUpgradeRun({
+          status: 'refused',
+          from: `v${PLUGIN_VERSION}`,
+          to: 'v0.6.0',
+          reason: '插件拒绝升级；确认要升级请加 --force'
+        })
+      }
+      workflowRefusals += 1
+      return workflowRefusals === 1
+        ? okUpgradeRun({
+            status: 'refused',
+            from: 'v1.4.0',
+            to: 'v1.6.0',
+            reason: '工作区有未提交改动，不升级'
+          })
+        : okUpgradeRun({
+            status: 'refused',
+            from: 'v1.4.1-3-g9f2c1aa',
+            to: 'v1.6.0',
+            reason: '这是开发检出（HEAD 有未进入发布版本的提交），不升级；请手动 git checkout'
+          })
+    }
+  })
 
   assert.deepEqual(await worker.request('flow.upgrade', { targetId: 'workflow:local' }), {
     accepted: true,
@@ -1727,11 +1848,57 @@ test('maps refused and up-to-date workflow results onto the row', async () => {
   })
   await until(() =>
     postedSnapshots(worker).some(
-      (snapshot) => upgradeRow(snapshot, 'workflow:local')?.result?.status === 'up-to-date'
+      (snapshot) =>
+        upgradeRow(snapshot, 'workflow:local')?.result?.reason === '工作区有未提交改动，不升级'
     )
   )
-  const upToDate = lastSnapshot(worker)
-  assert.deepEqual(upgradeRow(upToDate, 'workflow:local')?.result?.to, 'v1.6.0')
+  const workflowRefused = lastSnapshot(worker)
+  assert.equal(
+    'forceable' in (upgradeRow(workflowRefused, 'workflow:local')?.result ?? {}),
+    false
+  )
+
+  assert.deepEqual(await worker.request('flow.upgrade', { targetId: 'workflow:local' }), {
+    accepted: true,
+    reason: null
+  })
+  await until(() =>
+    postedSnapshots(worker).some(
+      (snapshot) =>
+        upgradeRow(snapshot, 'workflow:local')?.result?.reason ===
+        '这是开发检出（HEAD 有未进入发布版本的提交），不升级；请手动 git checkout'
+    )
+  )
+  const developmentRefused = lastSnapshot(worker)
+  assert.equal(
+    'forceable' in (upgradeRow(developmentRefused, 'workflow:local')?.result ?? {}),
+    false
+  )
+
+  assert.deepEqual(await worker.request('flow.upgrade', { targetId: 'plugin' }), {
+    accepted: true,
+    reason: null
+  })
+  await until(() =>
+    postedSnapshots(worker).some(
+      (snapshot) =>
+        upgradeRow(snapshot, 'plugin')?.result?.reason === '插件拒绝升级；确认要升级请加 --force'
+    )
+  )
+  const pluginRefused = lastSnapshot(worker)
+  assert.equal('forceable' in (upgradeRow(pluginRefused, 'plugin')?.result ?? {}), false)
+  assert.deepEqual(
+    await worker.request('flow.upgrade', { targetId: 'plugin', force: true }),
+    {
+      accepted: false,
+      reason: '当前状态不能强制升级'
+    }
+  )
+  assert.deepEqual(localUpgradeRequests, [
+    { flowctlPath: null, target: 'workflow' },
+    { flowctlPath: null, target: 'workflow' },
+    { flowctlPath: null, target: 'plugin' }
+  ])
   await worker.deactivate()
 })
 

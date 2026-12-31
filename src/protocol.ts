@@ -147,6 +147,8 @@ export interface UpgradeResultView {
   reason: string | null
   rollback: string | null
   approval: { access: string[] | null; command: string | null } | null
+  /** True only when flowctl says this workflow refusal can be bypassed with --force. */
+  forceable?: boolean
   at: number
 }
 
@@ -278,7 +280,7 @@ declare module 'orca' {
     'flow.checkUpdates': { output: FlowPanelSnapshot }
     /** Starts a workflow upgrade; progress and the result arrive via `flow.changed`. */
     'flow.upgrade': {
-      input: { targetId: UpgradeTargetId }
+      input: { targetId: UpgradeTargetId; force?: boolean }
       output: { accepted: boolean; reason: string | null }
     }
     /** Opens the project's main workspace, or the Flow's `flow-<id>` worktree when given. */

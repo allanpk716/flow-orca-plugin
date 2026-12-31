@@ -42,7 +42,7 @@ const snapshot = atom<FlowPanelSnapshot | null>(null)
 const filter = atom<SnapshotFilter>('all')
 const upgradeSectionOpen = atom(false)
 /** Which upgrade row currently shows its inline confirm area. */
-const upgradeConfirmTarget = atom<UpgradeTargetId | null>(null)
+const upgradeConfirmTarget = atom<{ targetId: UpgradeTargetId; force: boolean } | null>(null)
 /** The worker's latest rejection of a confirmed upgrade, shown in that row. */
 const upgradeRejection = atom<{ targetId: UpgradeTargetId; reason: string } | null>(null)
 
@@ -146,9 +146,12 @@ async function checkUpdates(): Promise<void> {
   set(snapshot, next)
 }
 
-async function requestUpgrade(target: UpgradeTarget): Promise<void> {
+async function requestUpgrade(target: UpgradeTarget, force: boolean): Promise<void> {
   set(upgradeRejection, null)
-  const response = await plugin.request('flow.upgrade', { targetId: target.id })
+  const response = await plugin.request('flow.upgrade', {
+    targetId: target.id,
+    ...(force ? { force: true } : {})
+  })
   if (response.accepted) {
     set(upgradeConfirmTarget, null)
     return
@@ -805,13 +808,20 @@ function isUpToDate(target: UpgradeTarget): boolean {
   )
 }
 
-function upgradeConfirmNote(kind: UpgradeTarget['kind']): string {
-  return kind === 'plugin'
-    ? '升级后面板会自动重载'
-    : '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会被拒绝'
+function upgradeConfirmNote(kind: UpgradeTarget['kind'], force: boolean): string {
+  if (kind === 'plugin') return '升级后面板会自动重载'
+  return force
+    ? '正在运行的 Flow 会在中途换用新版本的 flowctl，可能出错；请先确认这些 Flow 可以承受'
+    : '升级后需重开 agent 会话才生效；本机有 Flow 在跑时会先被拒绝，之后可以选择强制升级'
 }
 
-function UpgradeResultBlock({ target }: { target: UpgradeTarget }) {
+function UpgradeResultBlock({
+  target,
+  job
+}: {
+  target: UpgradeTarget
+  job: FlowPanelSnapshot['upgradeJob']
+}) {
   const result = target.result
   if (result === null) return null
   if (result.status === 'upgraded') {
@@ -833,9 +843,28 @@ function UpgradeResultBlock({ target }: { target: UpgradeTarget }) {
     )
   }
   if (result.status === 'refused') {
+    const forceable = result.forceable === true
     return (
       <Callout key={`upgrade-result-${target.id}`} tone="warning" icon="warning">
-        {result.reason ?? ''}
+        <Stack gap="xs">
+          <Text>{result.reason ?? ''}</Text>
+          {forceable && target.upgradable ? (
+            <Row key={`upgrade-force-row-${target.id}`} gap="xs" align="center">
+              <Button
+                key={`upgrade-force-${target.id}`}
+                size="xs"
+                variant="solid"
+                disabled={job !== null}
+                onPress={() => {
+                  set(upgradeConfirmTarget, { targetId: target.id, force: true })
+                  set(upgradeRejection, null)
+                }}
+              >
+                强制升级
+              </Button>
+            </Row>
+          ) : null}
+        </Stack>
       </Callout>
     )
   }
@@ -897,7 +926,9 @@ function UpgradeResultBlock({ target }: { target: UpgradeTarget }) {
 
 function UpgradeTargetRow({ target, job }: { target: UpgradeTarget; job: FlowPanelSnapshot['upgradeJob'] }) {
   const manualCommand = target.manualCommand
-  const confirming = read(upgradeConfirmTarget) === target.id
+  const confirmation = read(upgradeConfirmTarget)
+  const confirming = confirmation?.targetId === target.id
+  const confirmForce = confirmation?.force === true
   const upgrading = job !== null && job.targetId === target.id
   const rejection = read(upgradeRejection)
   // Manual-command rows render no button at all; only a running job disables the others.
@@ -920,7 +951,7 @@ function UpgradeTargetRow({ target, job }: { target: UpgradeTarget; job: FlowPan
             variant="ghost"
             disabled={upgradeDisabled}
             onPress={() => {
-              set(upgradeConfirmTarget, target.id)
+              set(upgradeConfirmTarget, { targetId: target.id, force: false })
               set(upgradeRejection, null)
             }}
           >
@@ -977,19 +1008,21 @@ function UpgradeTargetRow({ target, job }: { target: UpgradeTarget; job: FlowPan
           gap="xs"
         >
           <Text key={`upgrade-confirm-text-${target.id}`} size="sm">
-            {`将 ${target.label} 从 ${versionText(target.current)} 升到 ${versionText(target.latest)}`}
+            {confirmForce
+              ? `将强制把 ${target.label} 从 ${versionText(target.current)} 升到 ${versionText(target.latest)}`
+              : `将 ${target.label} 从 ${versionText(target.current)} 升到 ${versionText(target.latest)}`}
           </Text>
           <Text key={`upgrade-confirm-note-${target.id}`} muted size="xs">
-            {upgradeConfirmNote(target.kind)}
+            {upgradeConfirmNote(target.kind, confirmForce)}
           </Text>
           <Row key={`upgrade-confirm-actions-${target.id}`} gap="xs" align="center">
             <Button
               key={`upgrade-confirm-${target.id}`}
               size="sm"
               variant="solid"
-              onPress={() => void requestUpgrade(target)}
+              onPress={() => void requestUpgrade(target, confirmForce)}
             >
-              确认升级
+              {confirmForce ? '确认强制升级' : '确认升级'}
             </Button>
             <Button
               key={`upgrade-cancel-${target.id}`}
@@ -1010,7 +1043,7 @@ function UpgradeTargetRow({ target, job }: { target: UpgradeTarget; job: FlowPan
           ) : null}
         </Box>
       ) : null}
-      <UpgradeResultBlock target={target} />
+      <UpgradeResultBlock target={target} job={job} />
     </Box>
   )
 }

@@ -429,6 +429,8 @@ export interface LocalUpgradeRequest {
   flowctlPath: string | null
   /** Which flowctl upgrade command to run. */
   target: 'workflow' | 'plugin'
+  /** Only workflow upgrades accept --force; the plugin runner ignores it. */
+  force?: boolean
 }
 
 /** The upgrade command's ten-minute ceiling, shared by the local and WSL runners. */
@@ -515,11 +517,16 @@ export async function runFlowctlUpgrade(
   }
   const node = await resolveNode()
   if (node === null) return { status: 'error', message: NO_NODE_MESSAGE }
-  const run = await runProcess(node.file, [resolved, 'upgrade', request.target, '--json'], {
-    env: nodeCommandEnv(node),
-    cwd: homedir(),
-    timeoutMs: UPGRADE_TIMEOUT_MS
-  })
+  const force = request.target === 'workflow' && request.force === true
+  const run = await runProcess(
+    node.file,
+    [resolved, 'upgrade', request.target, ...(force ? ['--force'] : []), '--json'],
+    {
+      env: nodeCommandEnv(node),
+      cwd: homedir(),
+      timeoutMs: UPGRADE_TIMEOUT_MS
+    }
+  )
   if (run.error !== null && !isTimeoutError(run.error)) {
     return { status: 'error', message: `无法启动 node：${run.error.message}` }
   }

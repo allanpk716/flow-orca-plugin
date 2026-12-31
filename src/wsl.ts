@@ -59,6 +59,7 @@ export interface WslVersionRequest {
 export interface WslUpgradeRequest {
   distro: string
   flowctlPath: string
+  force?: boolean
 }
 
 /** The default inside every WSL distribution, expanded by the generated shell script. */
@@ -225,8 +226,11 @@ export function wslVersionScript(flowctlPath: string, refresh: boolean): string 
 }
 
 /** Builds the non-interactive bash script that runs WSL's flowctl workflow upgrade. */
-export function wslUpgradeScript(flowctlPath: string): string {
-  return wslScriptLines(flowctlPath, 'upgrade workflow --json').join('\n')
+export function wslUpgradeScript(flowctlPath: string, force = false): string {
+  return wslScriptLines(
+    flowctlPath,
+    `upgrade workflow${force ? ' --force' : ''} --json`
+  ).join('\n')
 }
 
 /**
@@ -350,7 +354,14 @@ export async function runWslVersion(request: WslVersionRequest): Promise<Version
 export async function runWslUpgrade(request: WslUpgradeRequest): Promise<UpgradeRunResult> {
   const run = await runProcess(
     'wsl.exe',
-    ['-d', request.distro, '--exec', 'bash', '-lc', wslUpgradeScript(request.flowctlPath)],
+    [
+      '-d',
+      request.distro,
+      '--exec',
+      'bash',
+      '-lc',
+      wslUpgradeScript(request.flowctlPath, request.force === true)
+    ],
     { cwd: SPAWN_CWD, timeoutMs: UPGRADE_TIMEOUT_MS }
   )
   if (run.error !== null && !isTimeoutError(run.error)) {
